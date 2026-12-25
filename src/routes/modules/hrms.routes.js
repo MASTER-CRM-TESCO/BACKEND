@@ -6,6 +6,10 @@ const LeaveRequest = require('../../models/hrms/LeaveRequest');
 const Department = require('../../models/hrms/Department');
 const Designation = require('../../models/hrms/Designation');
 const Announcement = require('../../models/hrms/Announcement');
+const Asset = require('../../models/hrms/Asset');
+const Allowance = require('../../models/hrms/Allowance');
+const Complaint = require('../../models/hrms/Complaint');
+const Payslip = require('../../models/hrms/Payslip');
 const { nextId } = require('../../models/sales/Counter');
 
 router.get('/context', (req, res) => res.json({ success: true, module: 'hrms', roles: req.user.rolesIn('hrms'), isSuperAdmin: req.user.isSuperAdmin }));
@@ -44,6 +48,10 @@ crud('leave-requests', LeaveRequest);
 crud('departments', Department);
 crud('designations', Designation);
 crud('announcements', Announcement);
+crud('assets', Asset, { idPrefix: 'AST', idStart: 1000, idField: 'assetId' });
+crud('allowances', Allowance, { idPrefix: 'ALW', idStart: 2000, idField: 'reqId' });
+crud('complaints', Complaint);
+crud('payslips', Payslip);
 
 // Approve / reject a leave request
 router.post('/leave-requests/:id/decision', async (req, res) => {
@@ -51,6 +59,42 @@ router.post('/leave-requests/:id/decision', async (req, res) => {
   const doc = await LeaveRequest.findByIdAndUpdate(req.params.id, { status: decision }, { new: true });
   if (!doc) return res.status(404).json({ success: false, message: 'Not found' });
   res.json({ success: true, data: doc });
+});
+
+// Approve / reject an allowance claim (sets status + approved/rejected amount)
+router.post('/allowances/:id/decision', async (req, res) => {
+  const { decision } = req.body || {};   // Approved | Rejected
+  const a = await Allowance.findById(req.params.id);
+  if (!a) return res.status(404).json({ success: false, message: 'Not found' });
+  const update = decision === 'Approved'
+    ? { status: 'Approved', approvedAmt: a.claim || 0, rejectedAmt: 0 }
+    : { status: 'Rejected', approvedAmt: 0, rejectedAmt: a.claim || 0 };
+  const doc = await Allowance.findByIdAndUpdate(req.params.id, update, { new: true });
+  res.json({ success: true, data: doc });
+});
+
+// Update complaint status (Open / In Progress / Resolved)
+router.post('/complaints/:id/status', async (req, res) => {
+  const { status } = req.body || {};
+  const doc = await Complaint.findByIdAndUpdate(req.params.id, { status }, { new: true });
+  if (!doc) return res.status(404).json({ success: false, message: 'Not found' });
+  res.json({ success: true, data: doc });
+});
+
+// Generate a payslip from a payroll row (creates/updates a Payslip marked Paid)
+router.post('/payslips/generate', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const doc = await Payslip.create({ name: b.name, employeeId: b.employeeId, department: b.department, period: b.period || 'December 2026', salary: b.salary || 0, payable: b.payable || b.salary || 0, status: 'Paid' });
+    res.status(201).json({ success: true, data: doc });
+  } catch (e) { res.status(400).json({ success: false, message: e.message }); }
+});
+
+// Run payroll — mark all pending payslips Paid for a period
+router.post('/payroll/run', async (req, res) => {
+  const period = (req.body && req.body.period) || 'December 2026';
+  const r = await Payslip.updateMany({ period, status: { $ne: 'Paid' } }, { status: 'Paid' });
+  res.json({ success: true, period, modified: r.modifiedCount ?? r.nModified ?? 0 });
 });
 
 const has = (s, kw) => String(s || '').toLowerCase().includes(kw);

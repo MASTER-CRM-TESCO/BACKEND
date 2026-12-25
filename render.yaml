@@ -1,0 +1,28 @@
+# Render Blueprint for the Tesco Master CRM backend.
+# In Render: New → Blueprint → pick this repo. Render reads this file.
+# NOTE: rootDir is "Backend" because the backend lives in the Backend/ folder
+# of the "MASTER CRM" repo (alongside Frontend/). If you push the Backend
+# folder as its own repo instead, remove the rootDir line.
+services:
+  - type: web
+    name: tesco-master-crm-api
+    runtime: node
+    plan: free
+    rootDir: Backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: JWT_SECRET
+        generateValue: true          # Render generates a strong secret
+      - key: JWT_EXPIRES_IN
+        value: 1d
+      - key: MASTER_MONGO_URI
+        sync: false                  # paste your MongoDB Atlas URI in the dashboard
+      - key: CLIENT_URL
+        sync: false                  # your Vercel URL(s), comma-separated, no trailing slash
+      - key: SEED_PASSWORD
+        sync: false                  # optional, only used by `npm run seed`

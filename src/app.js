@@ -4,9 +4,25 @@ const routes = require('./routes');
 
 const app = express();
 
+// Allowed browser origins. CLIENT_URL may be a comma-separated list
+// (e.g. "https://app.vercel.app,https://crm.tescostructures.in"). Any
+// *.vercel.app origin is allowed too, so Vercel preview deployments work.
+const allowList = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // non-browser clients (curl, health checks, server-to-server)
+  const clean = origin.replace(/\/$/, '');
+  if (allowList.includes(clean)) return true;
+  try { if (/\.vercel\.app$/.test(new URL(clean).hostname)) return true; } catch { /* ignore */ }
+  return false;
+}
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: (origin, cb) => (isAllowedOrigin(origin) ? cb(null, true) : cb(new Error(`CORS blocked: ${origin}`))),
     credentials: true,
   })
 );

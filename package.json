@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Unified backend for the Tesco Master CRM — central auth + per-module APIs (HRMS, ERM, Procurement, Design, Sales, Execution)",
   "main": "src/server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",

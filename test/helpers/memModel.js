@@ -10,6 +10,9 @@ function matches(doc, filter) {
     if (k === '$or') {
       const ok = v.some((cond) => Object.entries(cond).every(([ck, cv]) => cv === undefined || String(doc[ck]) === String(cv)));
       if (!ok) return false;
+    } else if (v && typeof v === 'object' && !Array.isArray(v) && (('$ne' in v) || ('$in' in v))) {
+      if ('$ne' in v && String(doc[k] ?? '') === String(v.$ne)) return false;
+      if ('$in' in v && !v.$in.map(String).includes(String(doc[k] ?? ''))) return false;
     } else if (String(doc[k] ?? '') !== String(v)) return false;
   }
   return true;
@@ -32,7 +35,7 @@ function memModel(seed = []) {
     findOneAndUpdate: (f, upd) => { const d = store.find((x) => matches(x, f)); if (d) Object.assign(d, upd); return Promise.resolve(d || null); },
     findOneAndDelete: (f) => { const i = store.findIndex((x) => matches(x, f)); if (i < 0) return Promise.resolve(null); return Promise.resolve(store.splice(i, 1)[0]); },
     findByIdAndUpdate: (id, upd) => { const d = store.find((x) => String(x._id) === String(id)); if (d) Object.assign(d, upd); return Promise.resolve(d || null); },
-    updateMany: (f, upd) => { store.filter((d) => matches(d, f)).forEach((d) => Object.assign(d, upd)); return Promise.resolve({}); },
+    updateMany: (f, upd) => { const m = store.filter((d) => matches(d, f)); m.forEach((d) => Object.assign(d, upd)); return Promise.resolve({ modifiedCount: m.length }); },
   };
 }
 
