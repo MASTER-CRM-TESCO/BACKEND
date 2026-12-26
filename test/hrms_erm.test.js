@@ -1,5 +1,5 @@
-// HRMS and ERM share their records, so both are tested together: attendance rules, the manager
-// then HR approvals, payroll, and who may see whom.
+// HRMS: attendance rules, approvals after the manager, payroll and employee accounts.
+// ERM itself runs on the original ERM's server; see erm_bridge.test.js.
 process.env.JWT_SECRET = 'test-secret';
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
@@ -66,50 +66,31 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
     const token = (await request(app).post('/api/auth/login').send({ email, password: 'x' })).body.token;
     return (m, p, b) => request(app)[m](`/api/${p}`).set({ Authorization: `Bearer ${token}` }).send(b);
   };
-  const hr = await as('hr@x.com'), mgr = await as('mgr@x.com'), emp = await as('emp@x.com'), oth = await as('oth@x.com'), solo = await as('solo@x.com');
+  const hr = await as('hr@x.com'), emp = await as('emp@x.com');
   const day = (n) => A.addDays(ymd(), n), month = { month: +ymd().slice(5, 7), year: +ymd().slice(0, 4) };
 
-  ok('employees cannot open HRMS, HR without ERM cannot open ERM', (await emp('get', 'hrms/employees')).status === 403 && (await hr('get', 'erm/leaves')).status === 403);
-  ok('manager pages closed to employees', (await emp('get', 'erm/team')).status === 403 && (await emp('get', 'erm/team/leaves')).status === 403);
-  ok('manager sees only their own team', (await mgr('get', 'erm/team')).body.data.map((e) => e.employeeId).join() === 'T2');
-
-  ok('check-in once', (await emp('post', 'erm/attendance/check-in', {})).status === 201 && (await emp('post', 'erm/attendance/check-in', {})).status === 409);
-  ok('check-out after a few minutes is a half day', (await emp('post', 'erm/attendance/check-out', {})).body.data.status === 'halfday');
+  const put = (m, d) => require(`../src/models/erm/${m}`).create(d);
+  ok('employees cannot open HRMS', (await emp('get', 'hrms/employees')).status === 403);
   ok('HR can mark a day but not in the future', (await hr('patch', 'hrms/attendance/mark', { employeeId: 'T3', date: ymd(), status: 'present' })).status === 200 && (await hr('patch', 'hrms/attendance/mark', { employeeId: 'T3', date: day(2), status: 'present' })).status === 400);
-  ok('correction only within two days', (await emp('post', 'erm/attendance-requests', { date: day(-3), reason: 'x' })).status === 400 && (await emp('post', 'erm/attendance-requests', { date: day(-1), reason: 'x' })).status === 201);
 
-  const leave = { requestType: 'leave', leaveType: 'Casual Leave', startDate: day(5), endDate: day(6), reason: 'Family' };
-  const made = (await emp('post', 'erm/leaves', { ...leave, status: 'approved', managerStatus: 'Approved', employeeId: 'T3' })).body.data;
-  ok('employee cannot approve through the form', made.status === 'pending' && !made.managerStatus && made.employeeId === 'T2');
-  ok('overlapping dates refused', (await emp('post', 'erm/leaves', leave)).status === 409);
-  ok('permission longer than two hours refused', (await emp('post', 'erm/leaves', { requestType: 'permission', permissionType: 'Personal', date: day(9), startTime: '10:00', endTime: '12:30', reason: 'x' })).status === 400);
-  ok('HR waits for the manager', (await hr('post', `hrms/leave-requests/${made._id}/decision`, { decision: 'Approved' })).status === 409);
-  ok('someone else’s request: not theirs to cancel or decide', (await oth('delete', `erm/leaves/${made._id}`)).status === 404 && (await oth('post', `erm/team/leaves/${made._id}/decision`, { decision: 'Approved' })).status === 403);
-  ok('manager, then HR', (await mgr('post', `erm/team/leaves/${made._id}/decision`, { decision: 'Approved' })).status === 200 && (await hr('post', `hrms/leave-requests/${made._id}/decision`, { decision: 'Approved' })).body.data.status === 'approved');
-  ok('reviewed requests cannot be cancelled', (await emp('delete', `erm/leaves/${made._id}`)).status === 409);
-  const other = (await oth('post', 'erm/leaves', leave)).body.data;
-  ok('a manager cannot decide for another team', (await mgr('post', `erm/team/leaves/${other._id}/decision`, { decision: 'Approved' })).status === 403);
-  const alone = (await solo('post', 'erm/leaves', leave)).body.data;
-  ok('without a manager HR decides alone', (await hr('post', `hrms/leave-requests/${alone._id}/decision`, { decision: 'Approved' })).status === 200);
+  const leave = (employeeId, managerStatus) => put('Leave', { employeeId, managerStatus, requestType: 'leave', leaveType: 'Casual Leave', startDate: day(5), endDate: day(6), daysCount: 2, reason: 'Family', status: 'pending' });
+  const decide = (kind, r) => hr('post', `hrms/${kind}/${r._id}/decision`, { decision: 'Approved' });
+  ok('HR waits for the manager', (await decide('leave-requests', await leave('T2', ''))).status === 409);
+  ok('after the manager HR decides', (await decide('leave-requests', await leave('T2', 'Approved'))).body.data.status === 'approved');
+  ok('without a manager HR decides alone', (await decide('leave-requests', await leave('T4', ''))).status === 200);
 
-  const claim = (await emp('post', 'erm/allowances', { type: 'travel', fromLocation: 'A', toLocation: 'B', date: ymd(), amount: 500 })).body.data;
-  ok('manager cannot approve more than the claim', (await mgr('post', `erm/team/allowances/${claim._id}/decision`, { decision: 'Approved', approvedAmount: 600 })).status === 400);
-  await mgr('post', `erm/team/allowances/${claim._id}/decision`, { decision: 'Approved', approvedAmount: 400 });
-  ok('HR confirms the manager’s amount', (await hr('post', `hrms/allowances/${claim._id}/decision`, { decision: 'Approved' })).body.data.approvedAmount === 400);
+  const claim = await put('Allowance', { employeeId: 'T2', type: 'travel', fromLocation: 'A', toLocation: 'B', date: ymd(), amount: 500, approvedAmount: 400, managerStatus: 'Approved', status: 'pending' });
+  ok('HR confirms the manager’s amount', (await decide('allowances', claim)).body.data.approvedAmount === 400);
 
-  ok('payslip requested once', (await emp('post', 'erm/payslips/request', month)).status === 201 && (await emp('post', 'erm/payslips/request', month)).status === 409);
   const run = (await hr('post', 'hrms/payroll/generate', month)).body.data;
   ok('payroll skips people without a salary', run.generated === 3 && run.skipped.length === 1);
   ok('running again does not duplicate', (await hr('post', 'hrms/payroll/generate', month)).body.data.generated === 0);
-  ok('employee reads own payslip only', (await emp('get', 'erm/payslips')).body.data.length === 1);
-  const gone = (await hr('post', 'hrms/payroll/delete', month)).body.data;
-  ok('deleting the month reopens the request', gone.deleted === 3 && gone.reopened === 1 && (await emp('get', 'erm/payslips')).body.data[0].status === 'pending');
+  ok('deleting the month', (await hr('post', 'hrms/payroll/delete', month)).body.data.deleted === 3);
 
   const person = { firstName: 'New', lastName: 'Joiner', username: 'newj', email: 'new@x.com', phone: '9840012345', joiningDate: ymd(), departmentName: 'Sales', designationTitle: 'Clerk', salary: 10000, employeeId: 'T10', assignedTo: 'Mala M', education: { degree: 'a', university: 'b', fieldOfStudy: 'c', graduationYear: '2020' } };
   ok('a new employee needs a password', (await hr('post', 'hrms/employees', person)).status === 400);
   ok('and gets a login', (await hr('post', 'hrms/employees', { ...person, password: 'longenough' })).status === 201 && users.some((u) => u.email === 'new@x.com' && u.canAccess('erm')));
   ok('same ID or email refused', (await hr('post', 'hrms/employees', { ...person, password: 'longenough' })).status === 409);
-  ok('profile edit cannot touch salary or role', (await emp('patch', 'erm/profile', { phone: '9840099999', salary: 1, role: 'manager' })).body.data.salary === 30000 && staff.find((e) => e.employeeId === 'T2').role === 'employee');
 
   console.log(`\n[hrms_erm.test] ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

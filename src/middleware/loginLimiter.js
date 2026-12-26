@@ -7,7 +7,7 @@ const hits = new Map();
 function loginLimiter(req, res, next) {
   const now = Date.now();
   if (hits.size > 5000) for (const [k, h] of hits) if (h.until < now) hits.delete(k);
-  const key = `${req.ip}|${String((req.body && req.body.email) || '').trim().toLowerCase()}`;
+  const key = `${req.baseUrl}|${req.ip}|${String((req.body && (req.body.email || req.body.userId)) || '').trim().toLowerCase()}`;
   let h = hits.get(key);
   if (h && h.until < now) { hits.delete(key); h = null; }
   if (h && h.count >= MAX) {

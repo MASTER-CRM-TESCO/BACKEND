@@ -51,14 +51,14 @@ userSchema.methods.comparePassword = function (candidate) {
 
 // Does this user have access to a module (optionally under a specific role)?
 userSchema.methods.canAccess = function (moduleId, role) {
-  if (this.isSuperAdmin) return true;
+  if (this.isSuperAdmin || (moduleId === 'erm' && !role)) return true; // everyone has their own ERM account
   return this.access.some((g) => g.module === moduleId && (!role || g.role === role));
 };
 
 // The modules this user may open (for building the Master CRM home grid).
 userSchema.methods.allowedModules = function () {
   if (this.isSuperAdmin) return [...MODULE_IDS];
-  return [...new Set(this.access.map((g) => g.module))];
+  return [...new Set([...this.access.map((g) => g.module), 'erm'])];
 };
 
 // Roles this user holds within a given module.

@@ -22,8 +22,6 @@ const SOURCES = [
   { module: 'procurement', kind: 'Challan', link: '/procurement/delivery-challan', Model: proc('DeliveryChallan'), fields: ['id', 'project', 'po'], view: (r) => ({ id: r.id, title: r.project || r.po || r.id, sub: r.status }) },
   { module: 'hrms', kind: 'Employee', link: '/hrms/employees', Model: require('../models/hrms/Employee'), fields: ['employeeId', 'firstName', 'lastName', 'email', 'phone', 'departmentName'], view: (r) => ({ id: r.employeeId, title: `${r.firstName} ${r.lastName || ''}`.trim(), sub: r.designationTitle || r.departmentName }) },
   { module: 'hrms', kind: 'Asset', link: '/hrms/assets', Model: require('../models/hrms/Asset'), fields: ['assetId', 'name', 'serial', 'emp'], view: (r) => ({ id: r.assetId, title: r.name, sub: r.emp || r.status }) },
-  { module: 'erm', kind: 'My leave', link: '/erm/leave-management', Model: require('../models/erm/Leave'), fields: ['leaveType', 'permissionType', 'reason'], scope: (u) => ({ employeeId: String(u.employeeId || '-').toUpperCase() }), view: (r) => ({ id: r._id, title: r.leaveType || 'Permission', sub: `${r.startDate || r.date} · ${r.status}` }) },
-  { module: 'erm', kind: 'My claim', link: '/erm/allowance', Model: require('../models/erm/Allowance'), fields: ['fromLocation', 'toLocation', 'type'], scope: (u) => ({ employeeId: String(u.employeeId || '-').toUpperCase() }), view: (r) => ({ id: r._id, title: `${r.fromLocation} to ${r.toLocation}`, sub: `${r.date} · ${r.status}` }) },
 ];
 
 module.exports = { SOURCES, holds };

@@ -11,9 +11,9 @@ const view = (user) => (n) => ({
   createdAt: n.createdAt, isRead: (n.readBy || []).includes(String(user._id)),
 });
 
-// The modules asked for: one, or 'all' for the bell in the top bar.
+// The modules asked for: one, or 'all' for the bell in the top bar. ERM has its own, at /api/erm/notifications.
 const modulesOf = (req) => {
-  if (req.params.module === 'all') return MODULE_IDS.filter((m) => req.user.canAccess(m));
+  if (req.params.module === 'all') return MODULE_IDS.filter((m) => m !== 'erm' && req.user.canAccess(m));
   if (!req.user.canAccess(req.params.module)) throw new HttpError(403, `No access to the ${req.params.module} module.`);
   return [req.params.module];
 };

@@ -3,9 +3,8 @@ const express = require('express');
 const router = express.Router();
 const { handle } = require('../lib/crud');
 const { isDelayed } = require('../lib/execution');
-const { only, holds } = require('../lib/access');
-const { isWorking, idOf, summaries, team } = require('../lib/staff');
-const { monthOf } = require('../lib/attendance');
+const { only } = require('../lib/access');
+const { isWorking } = require('../lib/staff');
 const P = require('../lib/procurement');
 const { MODULE_IDS } = require('../config/modules');
 const { ymd } = require('../lib/dates');
@@ -18,7 +17,7 @@ const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '0%');
 const sum = (rows, k) => rows.reduce((s, r) => s + num(r[k]), 0);
 const deals = (rows) => rows.filter((p) => p.stage !== 'Lost');
 
-// Three figures per module, limited to what this user may see.
+// Three figures per module, limited to what this user may see. ERM's come from /api/erm/stats.
 const STATS = {
   async sales(u) {
     const f = only(u, 'sales', 'Sales Manager', 'Sales Coordinator', 'Sales Head') ? { manager: u.name } : {};
@@ -45,17 +44,6 @@ const STATS = {
     const today = ymd(), month = +today.slice(5, 7), year = +today.slice(0, 4);
     const [emps, day, slips] = await Promise.all([M('hrms', 'Employee').find({}), M('erm', 'Attendance').find({ date: today }), M('erm', 'Payslip').find({ month, year, status: 'processed' })]);
     return [[String(emps.filter(isWorking).length), 'Staff'], [String(day.filter((a) => a.checkIn).length), 'Present'], [short(sum(slips, 'netPay')), 'Payroll']];
-  },
-  // An employee sees their own month, a manager or MD their team today.
-  async erm(u) {
-    const today = ymd(), open = (more) => Promise.all(['Leave', 'Allowance', 'AttendanceRequest'].map((n) => M('erm', n).find({ status: 'pending', ...more }))).then((l) => String(l.flat().length));
-    if (holds(u, 'erm', 'Manager')) {
-      const ids = (await team(u).catch(() => [])).map((t) => t.emp.employeeId), who = { employeeId: { $in: ids } };
-      const day = await M('erm', 'Attendance').find({ ...who, date: today });
-      return [[String(ids.length), 'Team'], [String(day.filter((a) => a.checkIn).length), 'Present'], [await open({ ...who, managerStatus: '' }), 'Pending']];
-    }
-    const id = idOf(u.employeeId) || '-', mine = (await summaries([id], monthOf({ month: +today.slice(5, 7), year: +today.slice(0, 4) })))[id];
-    return [[String(mine.present + mine.late), 'Present'], [String(mine.absent), 'Absent'], [await open({ employeeId: id }), 'Pending']];
   },
 };
 

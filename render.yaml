@@ -26,3 +26,5 @@ services:
         sync: false                  # your Vercel URL(s), comma-separated, no trailing slash
       - key: SEED_PASSWORD
         sync: false                  # optional, only used by `npm run seed`
+      - key: ERM_API_URL
+        sync: false                  # address of the original ERM's server (VITE_API_URL of the ERM website)

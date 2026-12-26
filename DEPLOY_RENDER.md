@@ -47,6 +47,7 @@ connects the two. ~20 minutes.
 | `JWT_SECRET` | a long random string (Blueprint generates one; otherwise paste your own) |
 | `JWT_EXPIRES_IN` | `1d` |
 | `CLIENT_URL` | your Vercel URL(s), comma-separated, **no trailing slash** — e.g. `https://tesco-master-crm.vercel.app,https://crm.tescostructures.in` |
+| `ERM_API_URL` | address of the original ERM's server, the same value as `VITE_API_URL` in the ERM website's settings. Without it ERM shows "not connected" |
 | `SEED_PASSWORD` | optional, only used by `npm run seed` |
 
 Do **not** set `PORT` — Render provides it automatically and the server reads `process.env.PORT`.

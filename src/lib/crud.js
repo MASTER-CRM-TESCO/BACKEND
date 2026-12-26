@@ -10,7 +10,7 @@ class HttpError extends Error {
 }
 
 function fail(res, e) {
-  if (e.status) return res.status(e.status).json({ success: false, message: e.message });
+  if (e.status) return res.status(e.status).json({ success: false, message: e.message, ...(typeof e.code === 'string' ? { code: e.code } : {}) });
   if (e.code === 11000) return res.status(409).json({ success: false, message: 'A record with this ID already exists.' });
   if (e.name === 'ValidationError') {
     const first = Object.values(e.errors || {})[0];

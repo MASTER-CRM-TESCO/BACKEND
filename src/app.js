@@ -30,7 +30,7 @@ app.use(
 app.use(express.json({ limit: '25mb' }));
 app.use(express.urlencoded({ limit: '25mb', extended: true }));
 
-app.use('/api', routes);
+app.use('/api', (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }, routes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: `Route not found: ${req.originalUrl}` });
