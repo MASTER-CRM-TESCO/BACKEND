@@ -5,7 +5,7 @@ const S = new mongoose.Schema({
   name: { type: String, required: true },
   contact: String, mobile: String, email: String, address: String, gst: String,
   material: String, creditLimit: { type: Number, default: 0 }, terms: String,
-  status: { type: String, default: 'Active' },
+  status: { type: String, default: 'Ongoing' },            // Ongoing/Inactive/Blocked
   type: { type: String, default: 'Supplier' },           // Supplier | Fabricator
 }, { timestamps: true, strict: false, collection: 'procurement_suppliers' });
 module.exports = mongoose.model('ProcSupplier', S);

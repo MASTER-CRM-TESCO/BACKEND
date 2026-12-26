@@ -3,20 +3,22 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const request = require('supertest');
 const { memModel } = require('./helpers/memModel');
+require('../src/models/master/Notification').create = async (d) => d;
 
 const DesignRequest = require('../src/models/design/DesignRequest');
 const Designer = require('../src/models/design/Designer');
 const Document = require('../src/models/design/Document');
 const CounterMod = require('../src/models/sales/Counter');
-const patch = (M, m) => ['find', 'findOne', 'create', 'findOneAndUpdate', 'findOneAndDelete', 'findByIdAndUpdate', 'updateMany'].forEach((k) => (M[k] = m[k]));
+const patch = (M, m) => ['find', 'findOne', 'create', 'findOneAndUpdate', 'findOneAndDelete', 'findByIdAndUpdate', 'updateMany', 'deleteMany'].forEach((k) => (M[k] = m[k]));
 
 patch(DesignRequest, memModel([
-  { id: 'REQ-2026-024', status: 'Revision', assignedDesigner: 'Parthiban A' },
+  { id: 'REQ-2026-024', status: 'Waiting Review', assignedDesigner: 'Parthiban A' },
   { id: 'REQ-2026-023', status: 'In Progress', assignedDesigner: 'Karthick M' },
   { id: 'REQ-2026-021', status: 'In Progress', assignedDesigner: 'Yasar Arafath A' },
   { id: 'REQ-2026-020', status: 'Completed', assignedDesigner: 'Yasar Arafath A' },
-  { id: 'REQ-2026-019', status: 'Pending Assign', assignedDesigner: 'Unassigned' },
+  { id: 'REQ-2026-019', status: 'New', assignedDesigner: 'Unassigned' },
 ]));
+patch(require('../src/models/design/Submittal'), memModel([]));
 patch(Designer, memModel([{ name: 'Karthick M' }, { name: 'Yasar Arafath A' }]));
 patch(Document, memModel([{ name: 'a.pdf', category: '2D Requirements' }]));
 const seqs = {}; CounterMod.Counter.findByIdAndUpdate = (k) => { seqs[k] = (seqs[k] || 0) + 1; return Promise.resolve({ seq: seqs[k] }); };
@@ -51,6 +53,10 @@ const login = async (e) => (await request(app).post('/api/auth/login').send({ em
   ok('review returns 404 for missing id (gated path works)', rev.status === 404);
   const rev2 = await request(app).post('/api/design/requests/REQ-2026-024/review').set(A(head)).send({ decision: 'Approved' });
   ok('head approves a design', rev2.status === 200 && rev2.body.data.status === 'Approved');
+
+  ok('team member cannot approve → 403', (await request(app).post('/api/design/requests/REQ-2026-021/review').set(A(team)).send({ decision: 'Approved' })).status === 403);
+  ok('team member cannot create or delete a request → 403', (await request(app).post('/api/design/requests').set(A(team)).send({ projectName: 'x' })).status === 403 && (await request(app).delete('/api/design/requests/REQ-2026-021').set(A(team))).status === 403);
+  ok('team member cannot reach someone else\'s task → 404', (await request(app).post('/api/design/requests/REQ-2026-023/start').set(A(team))).status === 404);
 
   const dash = await request(app).get('/api/design/dashboard').set(A(head));
   const d = dash.body;

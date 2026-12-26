@@ -14,10 +14,10 @@ const Quotation = require('../src/models/sales/Quotation');
 const Order = require('../src/models/sales/Order');
 const Payment = require('../src/models/sales/Payment');
 const Pipeline = require('../src/models/sales/Pipeline');
-const Notification = require('../src/models/sales/Notification');
+const Notification = require('../src/models/master/Notification');
 const CounterMod = require('../src/models/sales/Counter');
 
-function patch(Model, mock) { for (const k of ['find', 'findOne', 'create', 'findOneAndUpdate', 'findOneAndDelete', 'findByIdAndUpdate', 'updateMany']) Model[k] = mock[k]; }
+function patch(Model, mock) { for (const k of ['find', 'findOne', 'create', 'findOneAndUpdate', 'findOneAndDelete', 'findByIdAndUpdate', 'updateMany', 'countDocuments']) Model[k] = mock[k]; }
 
 patch(Lead, memModel([
   { id: 'LD-1775', name: 'SMI Industries', status: 'NEW LEAD', manager: 'Praveenraja P', followUp: '22-Dec' },
@@ -33,7 +33,7 @@ patch(Quotation, memModel([
 patch(Order, memModel([{ id: 'HO-2026-010', client: 'SMI', value: 467223, salesperson: 'Praveenraja P' }]));
 patch(Payment, memModel([{ id: 'INV-1024', customer: 'Rasha', amountCollected: 128000, manager: 'Praveenraja P' }]));
 patch(Pipeline, memModel([{ id: 'OP-1007', customer: 'Comfort', value: 14000000, manager: 'Praveenraja P' }]));
-patch(Notification, memModel([{ title: 'New lead', message: 'LD-1775 assigned', isRead: false, manager: 'Praveenraja P' }]));
+patch(Notification, memModel([{ module: 'sales', title: 'New lead', message: 'LD-1775 assigned', userName: 'Praveenraja P', roles: [], readBy: [] }]));
 // counter stub
 const seqs = {}; CounterMod.Counter.findByIdAndUpdate = (key) => { seqs[key] = (seqs[key] || 0) + 1; return Promise.resolve({ seq: seqs[key] }); };
 
@@ -67,7 +67,7 @@ const login = async (email) => (await request(app).post('/api/auth/login').send(
   ok('manager sees only own 2 leads (scoping)', myLeads.body.data.length === 2);
 
   // Create a lead → auto id, owned by manager
-  const created = await request(app).post('/api/sales/leads').set(auth(mgr)).send({ name: 'New Co', status: 'WARM' });
+  const created = await request(app).post('/api/sales/leads').set(auth(mgr)).send({ name: 'New Co', phone: '9840011111', status: 'WARM' });
   ok('create lead → auto id + owned by manager', created.status === 201 && /^LD-\d+/.test(created.body.data.id) && created.body.data.manager === 'Praveenraja P');
 
   // Update + delete
@@ -85,7 +85,7 @@ const login = async (email) => (await request(app).post('/api/auth/login').send(
   ok('head approves quotation', approve.status === 200 && approve.body.data.approvalStatus === 'Approved');
 
   // Notifications
-  const notifs = await request(app).get('/api/sales/notifications').set(auth(mgr));
+  const notifs = await request(app).get('/api/notifications/sales').set(auth(mgr));
   ok('notifications + unreadCount', notifs.status === 200 && notifs.body.unreadCount >= 1);
 
   // Dashboard aggregation (coordinator = org-wide)

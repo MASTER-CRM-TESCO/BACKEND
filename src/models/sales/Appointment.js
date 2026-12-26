@@ -1,10 +1,15 @@
 const mongoose = require('mongoose');
 const S = new mongoose.Schema({
   leadId: String, title: String, customer: String,
-  date: String, timeStart: String, timeEnd: String,
+  date: String, timeStart: String, timeEnd: String,        // YYYY-MM-DD, HH:mm
   manager: String, phone: String, location: String,
-  status: { type: String, default: 'Upcoming' },           // Upcoming/Completed/Started/Waiting
-  type: { type: String, default: 'Appointment' },          // Appointment/Visit
+  status: { type: String, default: 'Waiting' },            // see lib/salesRules.js
+  type: { type: String, default: 'Appointment' },          // Appointment / Site Visit
+  startedAt: String, completedAt: String, completedBy: String, outcome: String,
+  measurement: String, designRequest: String, siteImage: mongoose.Schema.Types.Mixed,
+  cancelledAt: String, cancelledBy: String,
   rescheduledAt: String, rescheduledBy: String,
+  rescheduleHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  createdBy: String,
 }, { timestamps: true, strict: false });
 module.exports = mongoose.model('SalesAppointment', S, 'sales_appointments');

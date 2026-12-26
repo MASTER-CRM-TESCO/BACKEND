@@ -1,13 +1,26 @@
 const mongoose = require('mongoose');
+
+const File = { id: String, name: String, size: Number, type: { type: String } };
 const S = new mongoose.Schema({
   id: { type: String, required: true, unique: true },        // REQ-2026-024
   projectName: String, clientName: String, leadId: String,
-  projectType: String,                                       // PEB / Other / 3D ...
+  projectType: String,                                       // PEB / Tensile / Other ...
   designType: String,                                        // Structural / 3D / 2D + 3D
-  requestFrom: { type: String, default: 'Sales Team' },      // Sales Team / Project Team
+  service: String, requestedBy: String, location: String, budget: String, timeline: String, notes: String,
+  requestFrom: { type: String, default: 'Sales Team' },      // Sales Team / Project Team / Internal
+  source: { type: String, default: 'design' },               // module that raised it: design / execution / procurement
+  sourceUser: String, projectId: String, handoverRef: String, // who and what it came from
   assignedDesigner: { type: String, default: 'Unassigned' },
+  assignedDate: String, dueDate: String, estHours: String,
   priority: { type: String, default: 'Medium' },
-  status: { type: String, default: 'New' },                  // New / Pending Assign / In Progress / Waiting Review / Revision / Completed / Approved
-  dueDate: String, notes: String,
-}, { timestamps: true, strict: false });
-module.exports = mongoose.model('DesignRequest', S, 'design_requests');
+  status: { type: String, default: 'New' },                  // see lib/designRequests.js
+  attachments: [File], approvedFiles: [File],
+  approvedBy: String, approvedDate: String, submittedBy: String, submittedAt: Date,
+  submissionCount: { type: Number, default: 0 },
+  feedback: [{ _id: false, by: String, role: String, action: String, text: String, at: Date }],
+  comments: [{ _id: false, by: String, text: String, at: Date }],
+  history: [{ _id: false, title: String, desc: String, by: String, at: Date }],
+  createdBy: String,
+}, { timestamps: true });
+
+module.exports = mongoose.models.DesignRequest || mongoose.model('DesignRequest', S, 'master_design_requests');

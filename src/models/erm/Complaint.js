@@ -6,5 +6,5 @@ const S = new mongoose.Schema({
   priority: { type: String, enum: ['low', 'medium', 'high', 'critical'], default: 'low' },
   status: { type: String, enum: ['open', 'in-progress', 'resolved', 'closed'], default: 'open' },
   hrResponse: { type: String, default: '' }, respondedAt: Date,
-}, { timestamps: true, strict: false, collection: 'erm_complaints' });
+}, { timestamps: true, collection: 'erm_complaints' });
 module.exports = mongoose.model('ErmComplaint', S);

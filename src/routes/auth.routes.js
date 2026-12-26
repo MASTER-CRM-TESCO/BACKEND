@@ -2,9 +2,12 @@ const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
 const { protect, signToken } = require('../middleware/auth');
+const loginLimiter = require('../middleware/loginLimiter');
+const { assertNameFree, renameEverywhere, assertAccount } = require('../lib/accounts');
+const { fail } = require('../lib/crud');
 
 // POST /api/auth/login  — Body: { email (or employeeId), password }
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   try {
     const { email, password } = req.body || {};
     if (!email || !password) {
@@ -43,18 +46,42 @@ router.get('/me', protect, (req, res) => {
   return res.json({ success: true, user: req.user.toSafeJSON() });
 });
 
-// PATCH /api/auth/profile  — Body: { name?, phone?, designation?, department? }
+// PATCH /api/auth/profile  — Body: { name?, email?, phone?, designation?, department? }
 router.patch('/profile', protect, async (req, res) => {
   try {
-    const { name, phone, designation, department } = req.body || {};
-    if (typeof name === 'string' && name.trim()) req.user.name = name.trim();
+    const { name, email, phone, designation, department } = req.body || {};
+    assertAccount({ ...(name === undefined ? {} : { name }), ...(email === undefined ? {} : { email }) }, true);
+    const old = req.user.name;
+    if (typeof name === 'string' && name.trim() && name.trim() !== old) {
+      await assertNameFree(name, req.user._id);
+      req.user.name = name.trim();
+    }
+    if (typeof email === 'string') req.user.email = email.trim();
     if (typeof phone === 'string') req.user.phone = phone.trim();
     if (typeof designation === 'string') req.user.designation = designation.trim();
     if (typeof department === 'string') req.user.department = department.trim();
     await req.user.save();
+    await renameEverywhere(old, req.user.name);
     return res.json({ success: true, user: req.user.toSafeJSON() });
   } catch (err) {
-    return res.status(500).json({ success: false, message: err.message });
+    if (err.code === 11000) return res.status(409).json({ success: false, message: 'Another account already uses this email.' });
+    return fail(res, err);
+  }
+});
+
+// PATCH /api/auth/preferences  — Body: { key: true/false or a short text, … }
+router.patch('/preferences', protect, async (req, res) => {
+  try {
+    const next = { ...(req.user.preferences || {}) };
+    for (const [k, v] of Object.entries(req.body || {})) {
+      if (/^[a-zA-Z]{2,40}$/.test(k) && (typeof v === 'boolean' || (typeof v === 'string' && v.length <= 60))) next[k] = v;
+    }
+    if (Object.keys(next).length > 40) return res.status(400).json({ success: false, message: 'Too many preferences.' });
+    req.user.preferences = next;
+    await req.user.save();
+    return res.json({ success: true, user: req.user.toSafeJSON() });
+  } catch (err) {
+    return fail(res, err);
   }
 });
 
@@ -65,8 +92,8 @@ router.post('/change-password', protect, async (req, res) => {
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ success: false, message: 'Both current and new password are required.' });
     }
-    if (String(newPassword).length < 6) {
-      return res.status(400).json({ success: false, message: 'New password must be at least 6 characters.' });
+    if (String(newPassword).length < 8) {
+      return res.status(400).json({ success: false, message: 'New password must be at least 8 characters.' });
     }
     const user = await User.findById(req.user._id).select('+password');
     if (!(await user.comparePassword(currentPassword))) {

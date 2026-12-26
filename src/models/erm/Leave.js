@@ -10,6 +10,6 @@ const S = new mongoose.Schema({
   managerStatus: { type: String, enum: ['', 'Approved', 'Rejected'], default: '' },
   managerStatusBy: { type: String, default: '' }, managerStatusAt: { type: Date, default: null },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
-  hrComment: { type: String, default: '' },
-}, { timestamps: true, strict: false, collection: 'erm_leaves' });
+  managerComment: { type: String, default: '' }, hrComment: { type: String, default: '' }, reviewedBy: { type: String, default: '' }, reviewedAt: { type: Date, default: null },
+}, { timestamps: true, collection: 'erm_leaves' });
 module.exports = mongoose.model('ErmLeave', S);

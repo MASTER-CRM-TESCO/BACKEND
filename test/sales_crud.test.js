@@ -5,7 +5,9 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const request = require('supertest');
 const { memModel } = require('./helpers/memModel');
+require('../src/models/master/Notification').create = async (d) => d;
 
+require('./helpers/memModel').patch(require('../src/models/execution/Handover'), []);
 const Lead = require('../src/models/sales/Lead');
 const Quotation = require('../src/models/sales/Quotation');
 const Order = require('../src/models/sales/Order');
@@ -14,8 +16,8 @@ const Appointment = require('../src/models/sales/Appointment');
 const Pipeline = require('../src/models/sales/Pipeline');
 const CounterMod = require('../src/models/sales/Counter');
 const patch = (M, m) => ['find', 'findOne', 'create', 'findOneAndUpdate', 'findOneAndDelete', 'findByIdAndUpdate', 'updateMany'].forEach((k) => (M[k] = m[k]));
-patch(Lead, memModel([{ id: 'LD-1001', name: 'Existing Lead', status: 'NEW LEAD' }]));
-patch(Quotation, memModel([{ id: 'QT-5001', client: 'Hosur', description: 'PEB', amount: '1820000', approvalStatus: 'Pending', manager: 'Madhan' }]));
+patch(Lead, memModel([{ id: 'LD-1001', name: 'Existing Lead', phone: '9840011111', status: 'NEW LEAD', manager: 'Saravanan' }, { id: 'LD-1002', name: 'Second Lead', phone: '9840022222', status: 'NEW LEAD', manager: 'Saravanan' }]));
+patch(Quotation, memModel([{ id: 'QT-5001', client: 'Hosur', description: 'PEB', amount: '1820000', approvalStatus: 'Pending', quotationStatus: 'Prepared', manager: 'Madhan' }]));
 patch(Order, memModel([]));
 patch(Payment, memModel([]));
 patch(Appointment, memModel([]));
@@ -40,8 +42,12 @@ const ok = (n, c) => { if (c) { console.log('  \u2713', n); pass++; } else { con
   const P = (p, b) => request(app).post(p).set(A).send(b);
 
   // ---- CREATE (the mapped payloads the forms now send) ----
-  ok('Create quotation persists (QT- id)', await P('/api/sales/quotations', { client: 'New Co', description: 'PEB quote', amount: 500000, approvalStatus: 'Pending' }).then(r => r.status === 201 && /^QT-/.test(r.body.data.id)));
-  ok('Create order persists', await P('/api/sales/orders', { client: 'New Co', type: 'PEB', value: 900000, salesperson: 'Saravanan', status: 'Confirmed' }).then(r => r.status === 201 && r.body.data.client === 'New Co'));
+  ok('Create quotation persists (QT- id)', await P('/api/sales/quotations', { leadId: 'LD-1001', client: 'New Co', description: 'PEB quote', amount: 500000, approvalStatus: 'Pending' }).then(r => r.status === 201 && /^QT-/.test(r.body.data.id)));
+const ORDER = { leadId: 'LD-1001', client: 'New Co', type: 'PEB', value: 900000, salesperson: 'Saravanan', location: 'Hosur', mobile: '9840011111', siteAddress: 'Hosur', dateOfOrder: '2026-12-26', proposalRef: 'P-1', size: '5000', startDate: '2027-01-01', completionDate: '2027-02-01', paymentTerms: [{ term: 'Advance', percentage: 40 }, { term: 'Completion', percentage: 60 }] };
+  ok('Order without a lead is refused', await P('/api/sales/orders', { ...ORDER, leadId: '' }).then(r => r.status === 400));
+  ok('Order terms must total 100%', await P('/api/sales/orders', { ...ORDER, paymentTerms: [{ term: 'Advance', percentage: 40 }] }).then(r => r.status === 400));
+  ok('Create order persists with lead time and amounts', await P('/api/sales/orders', ORDER).then(r => r.status === 201 && r.body.data.leadTime === '31 days' && r.body.data.paymentTerms[0].value === 360000));
+  ok('Second order for the same lead is refused', await P('/api/sales/orders', ORDER).then(r => r.status === 409));
   ok('Create payment persists', await P('/api/sales/payments', { customer: 'New Co', orderValue: 900000, amountCollected: 300000, method: 'UPI' }).then(r => r.status === 201 && r.body.data.amountCollected === 300000));
   ok('Create appointment persists', await P('/api/sales/appointments', { customer: 'New Co', manager: 'Saravanan', date: '2026-12-30', status: 'Waiting', type: 'Meeting' }).then(r => r.status === 201));
 
@@ -50,7 +56,7 @@ const ok = (n, c) => { if (c) { console.log('  \u2713', n); pass++; } else { con
   ok('Inline lead status PATCH persists', ls.status === 200 && ls.body.data.status === 'HOT');
 
   // ---- DELETE ----
-  const made = await P('/api/sales/leads', { name: 'Temp Lead' });
+  const made = await P('/api/sales/leads', { name: 'Temp Lead', phone: '9840033333' });
   const delRes = await request(app).delete(`/api/sales/leads/${made.body.data.id}`).set(A);
   ok('Delete lead returns success', delRes.status === 200 && delRes.body.success === true);
   ok('Deleted lead is gone from list', await request(app).get('/api/sales/leads').set(A).then(r => !r.body.data.some(l => l.id === made.body.data.id)));
@@ -61,10 +67,13 @@ const ok = (n, c) => { if (c) { console.log('  \u2713', n); pass++; } else { con
   const dec = await P('/api/sales/approvals/QT-5001', { decision: 'Approved' });
   ok('Approve decision updates the quotation', dec.status === 200 && dec.body.data.approvalStatus === 'Approved');
 
-  // ---- Generic approve path (PATCH approvalStatus directly, as ListPage approve() does) ----
-  const gq = await P('/api/sales/quotations', { client: 'Gen', amount: 100000, approvalStatus: 'Pending' });
-  const gp = await request(app).patch(`/api/sales/quotations/${gq.body.data.id}`).set(A).send({ approvalStatus: 'Rejected' });
-  ok('ListPage approve/reject PATCH persists', gp.status === 200 && gp.body.data.approvalStatus === 'Rejected');
+  // ---- The approval status can only change through the approvals endpoint ----
+  const gq = await P('/api/sales/quotations', { leadId: 'LD-1002', client: 'Gen', amount: 100000, approvalStatus: 'Approved' });
+  ok('A new quotation is always pending', gq.body.data.approvalStatus === 'Pending');
+  const gp = await request(app).patch(`/api/sales/quotations/${gq.body.data.id}`).set(A).send({ approvalStatus: 'Approved' });
+  ok('PATCH cannot approve a quotation', gp.status === 200 && gp.body.data.approvalStatus === 'Pending');
+  ok('A quotation without a file cannot be approved', await P(`/api/sales/approvals/${gq.body.data.id}`, { decision: 'Approved' }).then(r => r.status === 400));
+  ok('Unknown decisions are refused', await P(`/api/sales/approvals/${gq.body.data.id}`, { decision: 'Whatever' }).then(r => r.status === 400));
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

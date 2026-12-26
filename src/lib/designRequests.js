@@ -1,0 +1,42 @@
+// Design requests: raised in the Design, Execution or Procurement module, worked on by the
+// design team, and decided by the Design Head. The module that raised one hears the outcome.
+const DesignRequest = require('../models/design/DesignRequest');
+const { freeId, HttpError } = require('./crud');
+const { check } = require('./validate');
+const { notify } = require('./notify');
+const { ymd } = require('./dates');
+
+const STATUS = ['New', 'Assigned', 'In Progress', 'Waiting Review', 'Revision', 'Rejected', 'Approved', 'Completed'];
+const PRIORITY = ['Low', 'Medium', 'High', 'Urgent'];
+const RULES = { projectName: ['required'], clientName: [], priority: [PRIORITY], dueDate: ['date'] };
+const LABELS = { clientName: 'Customer Name' };
+const FROM = { design: 'the Design team', execution: 'Execution', procurement: 'Procurement', sales: 'Sales' };
+
+const entry = (by, title, desc = '') => ({ title, desc, by, at: new Date() });
+const label = (r) => r.projectName || r.id;
+const link = (r, page = 'design-requests') => `/design/${page}?open=${r.id}`;
+
+const tellHead = (r, title, message) => notify('design', { roles: ['Design Head'], type: 'task', title, message, link: link(r) });
+const tellDesigner = (r, title, message, type = 'task') => (r.assignedDesigner && r.assignedDesigner !== 'Unassigned'
+  ? notify('design', { userName: r.assignedDesigner, type, title, message, link: link(r, 'assigned-tasks') }) : null);
+const PAGES = { execution: '/execution/design-requests', procurement: '/procurement/projects' };
+const tellSource = (r, title, message) => (PAGES[r.source]
+  ? notify(r.source, { userName: r.sourceUser, type: 'design', title, message, link: `${PAGES[r.source]}?open=${r.source === 'execution' ? r.id : r.projectId || ''}` }) : null);
+
+async function raise(body, user, source) {
+  const err = check(body, RULES, { labels: LABELS });
+  if (err) throw new HttpError(400, err);
+  const doc = {
+    ...body, source, sourceUser: user.name, createdBy: user.name, requestedBy: body.requestedBy || user.name,
+    status: 'New', assignedDesigner: 'Unassigned', history: [entry(user.name, 'Request created', body.requestFrom ? `From ${body.requestFrom}` : '')],
+  };
+  let r;
+  for (let i = 0; !r; i++) {
+    doc.id = await freeId(DesignRequest, 'design_requests', { idPrefix: () => `REQ-${ymd().slice(0, 4)}`, pad: 3 });
+    try { r = await DesignRequest.create(doc); } catch (e) { if (e.code !== 11000 || i > 4) throw e; }
+  }
+  tellHead(r, `New design request from ${body.requestFrom || FROM[source]}`, `${r.id} · ${label(r)}${r.priority ? ` · ${r.priority}` : ''}${r.dueDate ? ` · due ${r.dueDate}` : ''}`);
+  return r;
+}
+
+module.exports = { STATUS, PRIORITY, RULES, LABELS, entry, label, raise, tellHead, tellDesigner, tellSource };

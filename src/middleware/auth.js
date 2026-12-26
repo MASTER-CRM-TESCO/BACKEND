@@ -1,7 +1,18 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-const JWT_SECRET = () => process.env.JWT_SECRET || 'dev-master-crm-secret-change-me';
+// Without JWT_SECRET a random key is used, so logins end whenever the server restarts.
+// Never fall back to a fixed key: this code is public, and anyone could sign a login with it.
+let fallback = '';
+const JWT_SECRET = () => {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (!fallback) {
+    fallback = crypto.randomBytes(48).toString('hex');
+    console.warn('[auth] JWT_SECRET is not set. Set it, or everyone is signed out at each restart.');
+  }
+  return fallback;
+};
 
 const signToken = (user) =>
   jwt.sign({ id: user._id }, JWT_SECRET(), { expiresIn: process.env.JWT_EXPIRES_IN || '1d' });

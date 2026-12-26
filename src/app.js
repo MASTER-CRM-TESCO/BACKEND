@@ -3,6 +3,7 @@ const cors = require('cors');
 const routes = require('./routes');
 
 const app = express();
+app.set('trust proxy', 1); // Render puts one proxy in front; req.ip is the visitor's address
 
 // Allowed browser origins. CLIENT_URL may be a comma-separated list
 // (e.g. "https://app.vercel.app,https://crm.tescostructures.in"). Any

@@ -8,18 +8,18 @@ const REQUESTS = [
   { id: 'REQ-2026-022', projectName: 'Comfort Modulars PEB Factory', clientName: 'M/s Comfort Modulars & Interiors', leadId: 'N/A', projectType: 'PEB', designType: 'Structural', status: 'Waiting Review', assignedDesigner: 'Karthick M', priority: 'Medium', requestFrom: 'Project Team' },
   { id: 'REQ-2026-021', projectName: 'Tensile Canopy', clientName: 'Sidharth', leadId: 'SA-14-3', projectType: 'Other', designType: '3D', status: 'In Progress', assignedDesigner: 'Yasar Arafath A', priority: 'Urgent', requestFrom: 'Sales Team' },
   { id: 'REQ-2026-020', projectName: 'Tensile Canopy', clientName: 'Sidharth', leadId: 'SA-14-2', projectType: 'Other', designType: '3D', status: 'Completed', assignedDesigner: 'Yasar Arafath A', priority: 'Medium', requestFrom: 'Sales Team' },
-  { id: 'REQ-2026-019', projectName: 'Tensile Canopy', clientName: 'Sidharth', leadId: 'SA-14-1', projectType: 'Other', designType: '2D + 3D', status: 'Pending Assign', assignedDesigner: 'Unassigned', priority: 'Medium', requestFrom: 'Sales Team' },
+  { id: 'REQ-2026-019', projectName: 'Tensile Canopy', clientName: 'Sidharth', leadId: 'SA-14-1', projectType: 'Other', designType: '2D + 3D', status: 'New', assignedDesigner: 'Unassigned', priority: 'Medium', requestFrom: 'Sales Team' },
 ];
 const DESIGNERS = [
-  { name: 'Sathya', role: 'PEB Detailer', employeeId: 'TES069', currentTasks: 0, completed: 0 },
-  { name: 'Karthick M', role: 'Structural Engineer', employeeId: 'TES054', currentTasks: 0, completed: 0 },
-  { name: 'Parthiban A', role: 'Structural Design Engineer', employeeId: 'TES014', currentTasks: 4, completed: 4 },
-  { name: 'Yasar Arafath A', role: 'Design Engineer', employeeId: 'TES007', currentTasks: 3, completed: 5 },
+  { name: 'Sathya', role: 'PEB Detailer', employeeId: 'TES069' },
+  { name: 'Karthick M', role: 'Structural Engineer', employeeId: 'TES054' },
+  { name: 'Parthiban A', role: 'Structural Design Engineer', employeeId: 'TES014' },
+  { name: 'Yasar Arafath A', role: 'Design Engineer', employeeId: 'TES007' },
 ];
 const DOCUMENTS = [
-  { name: 'Comfort_Modulars_2D_GA.pdf', projectName: 'Comfort Modulars PEB', uploadedBy: 'Karthick M', version: 'v1', uploadDate: '09 Dec 2026', category: '2D Requirements' },
-  { name: 'Tensile_Canopy_3D_Brief.pdf', projectName: 'Tensile Canopy · BSH', uploadedBy: 'Yasar Arafath', version: 'v2', uploadDate: '06 Dec 2026', category: '3D Briefs' },
-  { name: 'Warehouse_BOQ.xlsx', projectName: 'Warehouse · Krishnan Moorthy', uploadedBy: 'Parthiban A', version: 'v1', uploadDate: '02 Dec 2026', category: 'BOQ Files' },
+  { name: 'Comfort_Modulars_2D_GA.pdf', projectName: 'Comfort Modulars PEB', uploadedBy: 'Karthick M', version: 'v1', uploadDate: '2026-12-09', category: '2D Requirements' },
+  { name: 'Tensile_Canopy_3D_Brief.pdf', projectName: 'Tensile Canopy · BSH', uploadedBy: 'Yasar Arafath', version: 'v2', uploadDate: '2026-12-06', category: '3D Briefs' },
+  { name: 'Warehouse_BOQ.xlsx', projectName: 'Warehouse · Krishnan Moorthy', uploadedBy: 'Parthiban A', version: 'v1', uploadDate: '2026-12-02', category: 'BOQ Files' },
 ];
 
 async function up(Model, docs, key) { let n = 0; for (const d of docs) { if (await Model.findOne({ [key]: d[key] })) continue; await Model.create(d); n++; } return n; }

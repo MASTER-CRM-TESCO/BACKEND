@@ -1,0 +1,82 @@
+// File storage for every module. Bytes are streamed into GridFS (collections
+// master_files.files and master_files.chunks), so large drawings never load into memory.
+const express = require('express');
+const mongoose = require('mongoose');
+const { Transform } = require('stream');
+const { pipeline } = require('stream/promises');
+const router = express.Router();
+const { MODULE_IDS } = require('../config/modules');
+const { handle, HttpError } = require('../lib/crud');
+const { holds } = require('../lib/access');
+
+const BUCKET = 'master_files';
+const MAX_MB = Number(process.env.MAX_UPLOAD_MB) || 100;
+const bucket = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: BUCKET });
+// Program files and web pages are refused; documents, images and CAD files are accepted.
+const BLOCKED = /\.(exe|bat|cmd|com|msi|scr|ps1|vbs|js|mjs|jar|sh|html?|xhtml|svg|php|hta)$/i;
+// Only these are ever shown inside the browser; everything else downloads.
+const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp|bmp)|text\/plain)$/i;
+
+const ref = (f) => ({ id: String(f._id), name: f.filename, size: f.length, type: f.metadata.type });
+
+// Work files are open to everyone in the module they belong to. Employee papers (photos,
+// bills) are open only to the employee, their managers and HR, except what HR has attached to
+// an announcement.
+async function canRead(user, f) {
+  const m = f.metadata || {};
+  if (user.isSuperAdmin || String(m.uploadedBy) === String(user._id)) return true;
+  if (m.module === 'hrms' || m.module === 'erm') {
+    if (holds(user, 'hrms', 'HR Admin', 'HR Manager')) return true;
+    if (!user.canAccess('erm')) return false;
+    if (m.module === 'hrms') return !!(await require('../models/hrms/Announcement').findOne({ 'attachments.id': String(f._id) }));
+    const owner = await require('../models/User').findById(m.uploadedBy);
+    return !!(owner && owner.employeeId) && require('../lib/staff').manages(user, owner.employeeId).catch(() => false);
+  }
+  // Projects move between these modules, and so do their files.
+  return ['sales', 'design', 'execution', 'procurement'].some((id) => user.canAccess(id));
+}
+
+async function load(req) {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'File not found.');
+  const [f] = await bucket().find({ _id: new mongoose.Types.ObjectId(req.params.id) }).toArray();
+  if (!f) throw new HttpError(404, 'File not found.');
+  if (!(await canRead(req.user, f))) throw new HttpError(403, 'You do not have permission to open this file.');
+  return f;
+}
+
+// POST /api/files?module=sales&name=quote.pdf   body: the raw file
+router.post('/', handle(async (req, res) => {
+  const moduleId = String(req.query.module || '');
+  const name = String(req.query.name || '').replace(/[\\/\r\n"]/g, '_').trim().slice(0, 200);
+  if (!MODULE_IDS.includes(moduleId) || !req.user.canAccess(moduleId)) throw new HttpError(403, 'You cannot upload files here.');
+  if (!name) throw new HttpError(400, 'The file needs a name.');
+  if (BLOCKED.test(name)) throw new HttpError(400, 'This file type is not allowed.');
+  const tooBig = new HttpError(413, `The file is larger than ${MAX_MB} MB.`);
+  if (Number(req.headers['content-length']) > MAX_MB * 1048576) throw tooBig;
+
+  let size = 0;
+  const meter = new Transform({
+    transform(chunk, _enc, cb) { size += chunk.length; cb(size > MAX_MB * 1048576 ? tooBig : null, chunk); },
+  });
+  const type = String(req.query.type || 'application/octet-stream').slice(0, 100);
+  const out = bucket().openUploadStream(name, { metadata: { module: moduleId, type, uploadedBy: req.user._id, uploadedByName: req.user.name } });
+  await pipeline(req, meter, out);
+  if (!size) { await bucket().delete(out.id); throw new HttpError(400, 'The file is empty.'); }
+  res.status(201).json({ success: true, data: { id: String(out.id), name, size, type } });
+}));
+
+// GET /api/files/:id   the bytes
+router.get('/:id', handle(async (req, res) => {
+  const f = await load(req);
+  const inline = INLINE.test(f.metadata.type);
+  res.set({
+    'Content-Type': inline ? f.metadata.type : 'application/octet-stream', 'Content-Length': f.length,
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.filename)}`,
+    'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+  });
+  await pipeline(bucket().openDownloadStream(f._id), res);
+}));
+
+router.get('/:id/info', handle(async (req, res) => res.json({ success: true, data: ref(await load(req)) })));
+
+module.exports = router;

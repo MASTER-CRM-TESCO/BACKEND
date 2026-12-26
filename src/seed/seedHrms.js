@@ -1,55 +1,45 @@
+// Sample staff records for development. They belong to the accounts in seed.js.
 const Employee = require('../models/hrms/Employee');
-const Attendance = require('../models/hrms/Attendance');
-const LeaveRequest = require('../models/hrms/LeaveRequest');
 const Department = require('../models/hrms/Department');
 const Designation = require('../models/hrms/Designation');
 const Announcement = require('../models/hrms/Announcement');
-
-const today = new Date().toISOString().slice(0, 10);
+const User = require('../models/User');
+const { linkLogin } = require('../lib/staff');
 
 const DEPARTMENTS = [
-  { name: 'Sales', manager: 'Praga', status: 'Active', color: '#6366F1', count: 8 },
-  { name: 'Design', manager: 'Karthick M', status: 'Active', color: '#10B981', count: 5 },
-  { name: 'Execution', manager: 'Sathish', status: 'Active', color: '#F59E0B', count: 6 },
-  { name: 'Procurement', manager: 'Purchase Head', status: 'Active', color: '#EF4444', count: 3 },
-  { name: 'Admin & HR', manager: 'HR Admin', status: 'Active', color: '#8B5CF6', count: 2 },
+  { name: 'Sales', manager: 'Saleem Khan' }, { name: 'Design', manager: 'Karthick M' }, { name: 'Execution', manager: '' },
+  { name: 'Purchase', manager: '' }, { name: 'HRM', manager: '' }, { name: 'Software Development', manager: 'Praveenraja P' },
 ];
 const DESIGNATIONS = [
-  { title: 'Sales Coordinator', dept: 'Sales', minSalary: 25000, maxSalary: 40000 },
-  { title: 'Structural Engineer', dept: 'Design', minSalary: 35000, maxSalary: 60000 },
-  { title: 'Site Engineer', dept: 'Execution', minSalary: 30000, maxSalary: 55000 },
-  { title: 'Purchase Manager', dept: 'Procurement', minSalary: 40000, maxSalary: 70000 },
+  { title: 'Sales Head', dept: 'Sales' }, { title: 'BD Manager', dept: 'Sales' }, { title: 'Sales Coordinator', dept: 'Sales', minSalary: 25000, maxSalary: 40000 },
+  { title: 'Senior Structural Engineer', dept: 'Design' }, { title: 'Design Engineer', dept: 'Design' }, { title: 'Site Engineer', dept: 'Execution' },
+  { title: 'Purchase Manager', dept: 'Purchase' }, { title: 'HR Administrator', dept: 'HRM' }, { title: 'Web Developer', dept: 'Software Development' },
 ];
+const E = (employeeId, firstName, lastName, email, departmentName, designationTitle, salary, more) => ({
+  employeeId, firstName, lastName, email, departmentName, designationTitle, salary, username: email.split('@')[0], phone: `98401${employeeId.replace(/\D/g, '').padStart(5, '0')}`, joiningDate: '2025-06-02', employmentType: 'Full-time', ...more,
+});
 const EMPLOYEES = [
-  { employeeId: 'EMP-1001', firstName: 'Praga', lastName: 'K', email: 'praga@tescostructures.com', phone: '9840100001', departmentName: 'Sales', designationTitle: 'Sales Manager', employmentType: 'Full-time', joiningDate: '2023-04-01', salary: 55000, status: 'Active', role: 'manager' },
-  { employeeId: 'EMP-1002', firstName: 'Karthick', lastName: 'M', email: 'karthick@tescostructures.com', phone: '9840100002', departmentName: 'Design', designationTitle: 'Structural Engineer', employmentType: 'Full-time', joiningDate: '2023-06-15', salary: 48000, status: 'Active', role: 'manager' },
-  { employeeId: 'EMP-1003', firstName: 'Sathish', lastName: 'R', email: 'sathish@tescostructures.com', phone: '9840100003', departmentName: 'Execution', designationTitle: 'Site Engineer', employmentType: 'Full-time', joiningDate: '2024-01-10', salary: 42000, status: 'Active', role: 'employee' },
-  { employeeId: 'EMP-1004', firstName: 'Megana', lastName: 'S', email: 'megana@tescostructures.com', phone: '9840100004', departmentName: 'Sales', designationTitle: 'Sales Coordinator', employmentType: 'Full-time', joiningDate: '2024-08-01', salary: 32000, status: 'On Leave', role: 'employee' },
-  { employeeId: 'EMP-1005', firstName: 'Suresh', lastName: 'A', email: 'suresh@tescostructures.com', phone: '9840100005', departmentName: 'Execution', designationTitle: 'Site Engineer', employmentType: 'Full-time', joiningDate: '2024-03-20', salary: 40000, status: 'Active', role: 'employee' },
-];
-const ATTENDANCE = [
-  { employeeId: 'EMP-1001', employeeName: 'Praga K', date: today, checkIn: '09:02', checkOut: '18:30', workHours: '9h', status: 'On Time' },
-  { employeeId: 'EMP-1002', employeeName: 'Karthick M', date: today, checkIn: '09:48', checkOut: '18:40', workHours: '8h', status: 'Late' },
-  { employeeId: 'EMP-1003', employeeName: 'Sathish R', date: today, checkIn: '--:--', checkOut: '--:--', workHours: '--', status: 'Absent' },
-];
-const LEAVES = [
-  { employeeId: 'EMP-1004', employeeName: 'Megana S', type: 'Annual Leave', fromDate: today, toDate: today, duration: '1 day', reason: 'Family function', status: 'Pending' },
-  { employeeId: 'EMP-1005', employeeName: 'Suresh A', type: 'Sick Leave', fromDate: '2026-12-18', toDate: '2026-12-19', duration: '2 days', reason: 'Fever', status: 'Approved' },
+  E('TES010', 'Saleem', 'Khan', 'salestescostructures@gmail.com', 'Sales', 'Sales Head', 70000, { role: 'manager' }),
+  E('TES011', 'Praveenraja', 'P', 'praveenraja@tescostructures.com', 'Sales', 'BD Manager', 55000, { role: 'manager', assignedTo: 'Saleem Khan' }),
+  E('TES012', 'Indhumathi', 'T', 'indhumathi@tescostructures.com', 'Sales', 'Sales Coordinator', 32000, { assignedTo: 'Praveenraja P' }),
+  E('TES054', 'Karthick', 'M', 'karthick@tescostructures.com', 'Design', 'Senior Structural Engineer', 60000, { role: 'manager' }),
+  E('TES007', 'Yasar Arafath', 'A', 'yasar@tescostructures.com', 'Design', 'Design Engineer', 38000, { assignedTo: 'Karthick M' }),
+  E('TES021', 'Mugesh', '', 'mugesh@tescostructures.com', 'Execution', 'Site Engineer', 36000),
+  E('TES030', 'HR', 'Admin', 'hr@tescostructures.com', 'HRM', 'HR Administrator', 40000),
+  E('TES047', 'Monica', 'R', 'monica.tescodigitals@gmail.com', 'Software Development', 'Web Developer', 30000, { assignedTo: 'Praveenraja P', pf: 1800, professionalTax: 200 }),
 ];
 const ANNOUNCEMENTS = [
-  { title: 'Year-End Review Schedule', description: 'Performance reviews for all departments begin 5 January 2027. HR will share slot bookings this week.', category: 'HR', priority: 'High', postedBy: 'HR Admin', isPinned: true },
-  { title: 'Office Closed — Pongal', description: 'The office will remain closed 14–16 January 2027 for Pongal. Site teams follow the separate roster.', category: 'Holiday', priority: 'Normal', postedBy: 'HR Admin' },
+  { title: 'Year-End Review Schedule', description: 'Performance reviews for all departments begin in January. HR will share the slots this week.', category: 'General', priority: 'High', postedBy: 'HR Admin', isPinned: true, publishDate: new Date() },
 ];
 
 async function up(Model, docs, key) { let n = 0; for (const d of docs) { if (await Model.findOne({ [key]: d[key] })) continue; await Model.create(d); n++; } return n; }
 async function seedHrms() {
-  return {
-    departments: await up(Department, DEPARTMENTS, 'name'),
-    designations: await up(Designation, DESIGNATIONS, 'title'),
-    employees: await up(Employee, EMPLOYEES, 'employeeId'),
-    attendance: (await Attendance.countDocuments({ date: today })) ? 0 : (await Attendance.insertMany(ATTENDANCE)).length,
-    leaveRequests: (await LeaveRequest.countDocuments()) ? 0 : (await LeaveRequest.insertMany(LEAVES)).length,
-    announcements: await up(Announcement, ANNOUNCEMENTS, 'title'),
-  };
+  const made = { departments: await up(Department, DEPARTMENTS, 'name'), designations: await up(Designation, DESIGNATIONS, 'title'), employees: await up(Employee, EMPLOYEES, 'employeeId'), announcements: await up(Announcement, ANNOUNCEMENTS, 'title') };
+  // One manager and one employee can sign in to ERM.
+  for (const id of ['TES011', 'TES047']) {
+    const user = await User.findOne({ employeeId: id }), emp = await Employee.findOne({ employeeId: id });
+    if (user && emp) await linkLogin(user, emp);
+  }
+  return made;
 }
 module.exports = { seedHrms };

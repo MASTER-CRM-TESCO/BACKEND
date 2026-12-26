@@ -59,7 +59,8 @@ Module APIs (`sales`, `design`, `execution`, `hrms`, `erm`, `procurement`) are b
 ```bash
 cp .env.example .env         # set MASTER_MONGO_URI + JWT_SECRET
 npm install
-npm run seed                 # creates MD accounts + per-module users (password: tesco123)
+npm run seed                 # development only: users + sample records for every module
+npm run seed:users           # login accounts only (needs SEED_PASSWORD)
 npm start                    # http://localhost:5000
 ```
 

@@ -6,6 +6,7 @@ const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const request = require('supertest');
 const { memModel } = require('./helpers/memModel');
+require('../src/models/master/Notification').create = async (d) => d;
 
 const Lead = require('../src/models/sales/Lead');
 const CounterMod = require('../src/models/sales/Counter');

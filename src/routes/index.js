@@ -5,6 +5,11 @@ const { MODULES } = require('../config/modules');
 
 const authRoutes = require('./auth.routes');
 const usersRoutes = require('./users.routes');
+const teamRoutes = require('./team.routes');
+const filesRoutes = require('./files.routes');
+const notificationsRoutes = require('./notifications.routes');
+const searchRoutes = require('./search.routes');
+const overviewRoutes = require('./overview.routes');
 
 const moduleRouters = {
   sales: require('./modules/sales.routes'),
@@ -22,6 +27,11 @@ router.get('/modules', (req, res) => res.json({ success: true, modules: MODULES 
 
 router.use('/auth', authRoutes);
 router.use('/users', usersRoutes);
+router.use('/team', protect, teamRoutes);
+router.use('/files', protect, filesRoutes);
+router.use('/notifications', protect, notificationsRoutes);
+router.use('/search', protect, searchRoutes);
+router.use('/overview', protect, overviewRoutes);
 
 // Each module router is protected (valid JWT) + gated (user has access to that module).
 for (const [id, r] of Object.entries(moduleRouters)) {

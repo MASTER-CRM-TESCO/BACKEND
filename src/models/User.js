@@ -32,6 +32,7 @@ const userSchema = new mongoose.Schema(
 
     isActive: { type: Boolean, default: true },
     lastLoginAt: { type: Date },
+    preferences: { type: mongoose.Schema.Types.Mixed, default: {} }, // the person's own settings
   },
   { timestamps: true }
 );
@@ -78,6 +79,8 @@ userSchema.methods.toSafeJSON = function () {
     isSuperAdmin: this.isSuperAdmin,
     access: this.access,
     modules: this.allowedModules(),
+    isActive: this.isActive,
+    preferences: this.preferences || {},
     lastLoginAt: this.lastLoginAt,
   };
 };
@@ -92,4 +95,6 @@ userSchema.pre('validate', function (next) {
   next();
 });
 
-module.exports = mongoose.model('User', userSchema);
+// Explicit collection name: the database is shared with other Tesco applications, so
+// Master CRM must never use (or index) a generic `users` collection.
+module.exports = mongoose.model('User', userSchema, 'master_users');

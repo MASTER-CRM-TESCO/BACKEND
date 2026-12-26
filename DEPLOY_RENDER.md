@@ -73,10 +73,12 @@ matches the exact Vercel origin (scheme + host, no trailing slash).
 The app needs at least a Super Admin to log in. In Render → your service → **Shell**:
 
 ```bash
-npm run seed
+npm run seed:users
 ```
 
-(Uses `SEED_PASSWORD` for the seeded accounts. Review `src/seed/seed.js` for who it creates.)
+Set `SEED_PASSWORD` (8+ characters) in the environment first. This creates only the login accounts listed in
+`src/seed/seed.js`, in the `master_users` collection. `npm run seed` also adds sample records to every module,
+so use it only on a development database.
 
 ---
 

@@ -3,19 +3,28 @@
 // findByIdAndUpdate, updateMany) without a live MongoDB.
 let _id = 0;
 const oid = () => (++_id).toString(16).padStart(24, '0');
+const str = (v) => String(v ?? '');
 
 function matches(doc, filter) {
-  if (!filter || Object.keys(filter).length === 0) return true;
-  for (const [k, v] of Object.entries(filter)) {
-    if (k === '$or') {
-      const ok = v.some((cond) => Object.entries(cond).every(([ck, cv]) => cv === undefined || String(doc[ck]) === String(cv)));
-      if (!ok) return false;
-    } else if (v && typeof v === 'object' && !Array.isArray(v) && (('$ne' in v) || ('$in' in v))) {
-      if ('$ne' in v && String(doc[k] ?? '') === String(v.$ne)) return false;
-      if ('$in' in v && !v.$in.map(String).includes(String(doc[k] ?? ''))) return false;
-    } else if (String(doc[k] ?? '') !== String(v)) return false;
-  }
-  return true;
+  return Object.entries(filter || {}).every(([k, v]) => {
+    if (k === '$or') return v.some((f) => matches(doc, f));
+    if (k === '$and') return v.every((f) => matches(doc, f));
+    if (k.includes('.')) { const [a, b] = k.split('.'); return (doc[a] || []).some((x) => matches(x, { [b]: v })); }
+    const vals = (Array.isArray(doc[k]) ? doc[k] : [doc[k]]).map(str);
+    if (v instanceof RegExp) return vals.some((x) => v.test(x));
+    if (v && typeof v === 'object' && Object.keys(v).some((o) => o[0] === '$')) {
+      return Object.entries(v).every(([op, x]) => {
+        if (op === '$ne') return !vals.includes(str(x));
+        if (op === '$in') return vals.some((y) => x.map(str).includes(y));
+        if (op === '$nin') return !vals.some((y) => x.map(str).includes(y));
+        if (op === '$gte') return vals[0] >= str(x);
+        if (op === '$lte') return vals[0] <= str(x);
+        if (op === '$exists') return (doc[k] !== undefined) === x;
+        throw new Error(`memModel: ${op} is not supported`);
+      });
+    }
+    return vals.includes(str(v));
+  });
 }
 
 function query(list) {
@@ -35,8 +44,13 @@ function memModel(seed = []) {
     findOneAndUpdate: (f, upd) => { const d = store.find((x) => matches(x, f)); if (d) Object.assign(d, upd); return Promise.resolve(d || null); },
     findOneAndDelete: (f) => { const i = store.findIndex((x) => matches(x, f)); if (i < 0) return Promise.resolve(null); return Promise.resolve(store.splice(i, 1)[0]); },
     findByIdAndUpdate: (id, upd) => { const d = store.find((x) => String(x._id) === String(id)); if (d) Object.assign(d, upd); return Promise.resolve(d || null); },
+    countDocuments: (f) => Promise.resolve(store.filter((d) => matches(d, f)).length),
+    deleteMany: (f) => { const keep = store.filter((d) => !matches(d, f)); store.length = 0; store.push(...keep); return Promise.resolve({}); },
     updateMany: (f, upd) => { const m = store.filter((d) => matches(d, f)); m.forEach((d) => Object.assign(d, upd)); return Promise.resolve({ modifiedCount: m.length }); },
   };
 }
 
-module.exports = { memModel };
+// Put an in-memory model behind a Mongoose one.
+const patch = (M, seed) => { const m = memModel(seed); for (const k of Object.keys(m)) if (k !== '_store') M[k] = m[k]; return m; };
+
+module.exports = { memModel, patch };

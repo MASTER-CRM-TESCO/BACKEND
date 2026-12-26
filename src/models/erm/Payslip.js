@@ -7,6 +7,7 @@ const S = new mongoose.Schema({
   month: { type: Number, required: true }, year: { type: Number, required: true }, monthLabel: String,
   earnings: { type: Earn, default: () => ({}) }, deductions: { type: Ded, default: () => ({}) },
   totalGross: { type: Number, default: 0 }, totalDeductions: { type: Number, default: 0 }, netPay: { type: Number, default: 0 },
-  status: { type: String, enum: ['processed', 'pending'], default: 'processed' }, paidVia: { type: String, default: 'HDFC Bank' },
-}, { timestamps: true, strict: false, collection: 'erm_payslips' });
+  status: { type: String, enum: ['processed', 'pending'], default: 'processed' }, paidVia: { type: String, default: 'HDFC Bank' }, requestedAt: Date, source: { type: String, default: '' },
+}, { timestamps: true, collection: 'erm_payslips' });
+S.index({ employeeId: 1, month: 1, year: 1 }, { unique: true });
 module.exports = mongoose.model('ErmPayslip', S);

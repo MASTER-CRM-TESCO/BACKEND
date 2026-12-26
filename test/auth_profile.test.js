@@ -17,6 +17,8 @@ async function addUser(d) {
 User.findOne = (q) => { const u = q.$or ? users.find((x) => q.$or.some((c) => c.email && x.email === String(c.email).toLowerCase())) : null; const p = Promise.resolve(u || null); p.select = () => Promise.resolve(u || null); return p; };
 User.findById = (id) => { const u = users.find((x) => String(x._id) === String(id)) || null; const p = Promise.resolve(u); p.select = () => Promise.resolve(u); return p; };
 
+mongoose.Model.updateMany = async () => ({ modifiedCount: 0 }); // renames follow into records
+require('./helpers/memModel').patch(require('../src/models/hrms/Employee'), []);
 const app = require('../src/app');
 let pass = 0, fail = 0;
 const ok = (n, c) => { if (c) { console.log('  \u2713', n); pass++; } else { console.log('  \u2717', n); fail++; } };

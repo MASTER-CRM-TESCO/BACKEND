@@ -1,0 +1,22 @@
+// Slows down password guessing: after 10 failed logins for one account from one address,
+// that address waits until 15 minutes after the first failure.
+const WINDOW = 15 * 60 * 1000;
+const MAX = 10;
+const hits = new Map();
+
+function loginLimiter(req, res, next) {
+  const now = Date.now();
+  if (hits.size > 5000) for (const [k, h] of hits) if (h.until < now) hits.delete(k);
+  const key = `${req.ip}|${String((req.body && req.body.email) || '').trim().toLowerCase()}`;
+  let h = hits.get(key);
+  if (h && h.until < now) { hits.delete(key); h = null; }
+  if (h && h.count >= MAX) {
+    return res.status(429).json({ success: false, message: `Too many failed attempts. Try again in ${Math.ceil((h.until - now) / 60000)} minutes.` });
+  }
+  res.on('finish', () => {
+    if (res.statusCode === 401) { const c = hits.get(key) || { count: 0, until: now + WINDOW }; c.count += 1; hits.set(key, c); }
+    else if (res.statusCode === 200) hits.delete(key);
+  });
+  next();
+}
+module.exports = loginLimiter;

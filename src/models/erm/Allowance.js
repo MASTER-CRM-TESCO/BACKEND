@@ -10,6 +10,7 @@ const S = new mongoose.Schema({
   managerStatus: { type: String, enum: ['', 'Approved', 'Rejected'], default: '' },
   managerStatusBy: { type: String, default: '' }, managerStatusAt: { type: Date, default: null },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
-  approvedAmount: { type: Number, default: 0 }, rejectedAmount: { type: Number, default: 0 }, hrComment: { type: String, default: '' },
-}, { timestamps: true, strict: false, collection: 'erm_allowances' });
+  approvedAmount: { type: Number, default: 0 }, rejectedAmount: { type: Number, default: 0 }, hrComment: { type: String, default: '' }, amountComment: { type: String, default: '' }, receipt: mongoose.Schema.Types.Mixed,
+  distanceSource: { type: String, default: 'manual' }, reviewedBy: { type: String, default: '' }, reviewedAt: { type: Date, default: null },
+}, { timestamps: true, collection: 'erm_allowances' });
 module.exports = mongoose.model('ErmAllowance', S);
