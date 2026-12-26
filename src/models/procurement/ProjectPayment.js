@@ -7,6 +7,7 @@ const S = new mongoose.Schema({
   condition: { type: String, default: 'Payment Pending' }, // Payment Pending/Ongoing/Completed
   totalOrderValue: { type: Number, default: 0 }, collectionSoFar: { type: Number, default: 0 },
   afterBudgetOutstanding: { type: Number, default: 0 }, dueDate: String, update: String,
+  collectionAmount: Number, collectionDate: String, collectionMethod: String,
   paymentTerms: String, payments: [Line], notes: String, createdBy: String,
 }, { timestamps: true, strict: false, collection: 'procurement_project_payments' });
 module.exports = mongoose.model('ProcProjectPayment', S);

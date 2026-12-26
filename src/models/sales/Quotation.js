@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const S = new mongoose.Schema({
   id: { type: String, required: true, unique: true },      // QT-5001
-  leadId: String, client: String, project: String, services: String, description: String, quotationType: String,
+  leadId: String, client: String, project: String, services: String, description: String, quotationType: String, roofingType: String,
   amount: String, gst: String, priority: { type: String, default: 'Medium' }, manager: String,
   approvalStatus: { type: String, default: 'Pending' },    // Pending / Approved / Rejected / Changes Requested
   quotationStatus: { type: String, default: 'In Preparation' }, // In Preparation / Prepared / Sent

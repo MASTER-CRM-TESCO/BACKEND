@@ -1,14 +1,11 @@
-// Attendance, leave and payslip rules, taken from the original HRMS and ERM. Everything here
-// is plain calculation on records, so the figures an employee, a manager and HR see agree.
+// Attendance and payslip rules shared by the HRMS and ERM pages, taken from the originals.
+// Plain calculation on records that the original servers send.
 const { ymd, hm } = require('./dates');
 const { HttpError } = require('./crud');
 
-const START = '2026-07'; // attendance before the ERM went live is not counted
 const HOLIDAYS = new Set((process.env.HOLIDAYS
   || '2026-01-01,2026-01-14,2026-01-15,2026-01-26,2026-03-14,2026-04-02,2026-04-14,2026-05-01,2026-08-15,2026-10-02,2026-10-20,2026-11-04,2026-12-25').split(',').map((s) => s.trim()));
-const SHORT_DAY = 6.5;                  // leaving with fewer hours than this is a half day
-const PETROL_RATE = 3.5;                // ₹ per km for employees on automatic petrol allowance
-const FREE_LEAVES = 1, FREE_PERMISSIONS = 2, MAX_PERMISSION_HOURS = 2, HOURS_PER_LOP = 8;
+const MAX_PERMISSION_HOURS = 2;         // longest permission in one request
 const REQUEST_DAYS = 2;                 // attendance corrections: within two days of the date
 const OFFICE = { lat: 13.0412, lng: 80.2127, radius: 200 };
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -31,11 +28,7 @@ function monthOf(q) {
   return { month: m, year: y, from, to: `${y}-${pad(m)}-${pad(last)}`, label: monthLabel(m, y) };
 }
 
-// Up to 10:00 is on time, up to 10:10 is late, after that the day counts as absent.
-function checkInStatus(at) { const t = minutes(hm(at)); return t <= 600 ? 'present' : t <= 610 ? 'late' : 'absent'; }
 const isLate = (at) => !!at && minutes(hm(new Date(at))) > 600;
-
-function dayStatusAtCheckout(status, hours, hasPermission) { return hours < SHORT_DAY && !hasPermission ? 'halfday' : status; }
 
 const isApproved = (l) => l.managerStatus === 'Approved' && l.status === 'approved';
 
@@ -67,43 +60,6 @@ function overlay(records, leaves, { from, to, now = new Date() }) {
   return rows;
 }
 
-// One person's month. Sundays and holidays count as present; a working day that has passed
-// without any entry counts as absent.
-function summarise(rows, leaves, { month, year, from, to }, today = ymd()) {
-  const s = { present: 0, absent: 0, late: 0, permission: 0, halfday: 0, leave: 0, holiday: 0, workdaysElapsed: 0, workedHours: 0 };
-  if (from.slice(0, 7) < START) return s;
-  for (const r of rows) { if (s[r.status] !== undefined) s[r.status] += 1; s.workedHours += r.workedHours || 0; }
-  if (from <= today) for (const d of days(from, to < today ? to : today)) s[isHoliday(d) ? 'holiday' : 'workdaysElapsed'] += 1;
-  s.absent = Math.max(0, s.workdaysElapsed - (s.present + s.late + s.halfday + s.permission + s.leave));
-  s.present += s.holiday;
-  s.permission = leaves.filter((l) => l.requestType === 'permission' && l.status === 'approved' && l.date >= from && l.date <= to).length;
-  s.workedHours = round2(s.workedHours);
-  return { ...s, month, year };
-}
-
-// Loss of pay for the HR report: one leave day and two permissions a month are free, six late
-// arrivals are a day (three are half), and absent and half days count.
-const lossOfPay = (s) => ({
-  lop: Math.max(0, s.leave - 1) + s.absent + Math.floor(s.late / 6) + s.halfday,
-  halfLop: Math.max(0, s.permission - 2) + (s.late % 6 >= 3 ? 1 : 0),
-});
-
-// What an employee has used of this month's allowance, counting requests still waiting.
-function policy(leaves, lateCount, { from, to }) {
-  let leaveUsed = 0, permissionsUsed = 0, excess = 0;
-  for (const l of leaves.filter((x) => ['pending', 'approved'].includes(x.status))) {
-    if (l.requestType === 'permission') {
-      if (l.date < from || l.date > to) continue;
-      permissionsUsed += 1; excess += Math.max(0, (l.durationHours || 0) - MAX_PERMISSION_HOURS);
-    } else leaveUsed += days(l.startDate, l.endDate).filter((d) => d >= from && d <= to).length * (l.isHalfDay ? 0.5 : 1);
-  }
-  return {
-    leaveUsed, permissionsUsed, lateCount, leaveAllowed: FREE_LEAVES, permissionsAllowed: FREE_PERMISSIONS,
-    leaveBalance: Math.max(0, FREE_LEAVES - leaveUsed), permissionBalance: Math.max(0, FREE_PERMISSIONS - permissionsUsed),
-    lopDays: round2(Math.max(0, leaveUsed - FREE_LEAVES) + Math.max(0, permissionsUsed - FREE_PERMISSIONS) * 0.5 + excess / HOURS_PER_LOP + Math.floor(lateCount / 3) * 0.5),
-  };
-}
-
 const EARNINGS = ['basicSalary', 'hraAllowance', 'performanceBonus', 'otherEarnings'];
 const DEDUCTIONS = ['incomeTax', 'providentFund', 'healthInsurance', 'lopDeduction', 'otherDeductions'];
 function totals(earnings = {}, deductions = {}) {
@@ -123,12 +79,6 @@ function km(a, b) {
   const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
-// Distance of a day: along the recorded positions, else straight from check-in to check-out.
-function distance(pings, rec = {}) {
-  if (pings.length >= 2) return { km: round2(pings.slice(1).reduce((s, p, i) => s + km(pings[i], p), 0)), source: 'gps' };
-  if (rec.checkInAt && rec.checkInAt.lat && rec.checkOutAt && rec.checkOutAt.lat) return { km: round2(km(rec.checkInAt, rec.checkOutAt)), source: 'pins' };
-  return { km: 0, source: 'none' };
-}
 const inOffice = (p) => km(p, OFFICE) * 1000 <= OFFICE.radius;
 function point(b) {
   const lat = Number(b && b.lat), lng = Number(b && b.lng);
@@ -136,7 +86,4 @@ function point(b) {
   return { lat, lng, accuracy: Number(b.accuracy) || undefined };
 }
 
-module.exports = {
-  PETROL_RATE, MAX_PERMISSION_HOURS, REQUEST_DAYS, OFFICE, MONTHS, round2, minutes, isDate, isTime, isHoliday, monthLabel, addDays, days, monthOf,
-  checkInStatus, isLate, dayStatusAtCheckout, isApproved, overlay, summarise, lossOfPay, policy, totals, payslipFor, distance, inOffice, point,
-};
+module.exports = { MAX_PERMISSION_HOURS, REQUEST_DAYS, OFFICE, round2, minutes, isDate, isTime, isHoliday, monthLabel, days, monthOf, overlay, totals, payslipFor, inOffice, point };

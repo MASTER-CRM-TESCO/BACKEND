@@ -7,9 +7,8 @@ const { pipeline } = require('stream/promises');
 const router = express.Router();
 const { MODULE_IDS } = require('../config/modules');
 const { handle, HttpError } = require('../lib/crud');
-const { holds } = require('../lib/access');
+const { BUCKET, assertRoom } = require('../lib/storage');
 
-const BUCKET = 'master_files';
 const MAX_MB = Number(process.env.MAX_UPLOAD_MB) || 100;
 const bucket = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: BUCKET });
 // Program files and web pages are refused; documents, images and CAD files are accepted.
@@ -19,19 +18,12 @@ const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp|bmp)|text\/plain)$
 
 const ref = (f) => ({ id: String(f._id), name: f.filename, size: f.length, type: f.metadata.type });
 
-// Work files are open to everyone in the module they belong to. Employee papers (photos,
-// bills) are open only to the employee, their managers and HR, except what HR has attached to
-// an announcement.
-async function canRead(user, f) {
+// Work files are open to everyone in the module they belong to. ERM and HRMS keep their files on
+// the original portals' servers; an older file stored here for them opens for its owner only.
+function canRead(user, f) {
   const m = f.metadata || {};
   if (user.isSuperAdmin || String(m.uploadedBy) === String(user._id)) return true;
-  if (m.module === 'hrms' || m.module === 'erm') {
-    if (holds(user, 'hrms', 'HR Admin', 'HR Manager')) return true;
-    if (!user.canAccess('erm')) return false;
-    if (m.module === 'hrms') return !!(await require('../models/hrms/Announcement').findOne({ 'attachments.id': String(f._id) }));
-    const owner = await require('../models/User').findById(m.uploadedBy);
-    return !!(owner && owner.employeeId) && require('../lib/staff').manages(user, owner.employeeId).catch(() => false);
-  }
+  if (m.module === 'hrms' || m.module === 'erm') return false;
   // Projects move between these modules, and so do their files.
   return ['sales', 'design', 'execution', 'procurement'].some((id) => user.canAccess(id));
 }
@@ -40,7 +32,7 @@ async function load(req) {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'File not found.');
   const [f] = await bucket().find({ _id: new mongoose.Types.ObjectId(req.params.id) }).toArray();
   if (!f) throw new HttpError(404, 'File not found.');
-  if (!(await canRead(req.user, f))) throw new HttpError(403, 'You do not have permission to open this file.');
+  if (!canRead(req.user, f)) throw new HttpError(403, 'You do not have permission to open this file.');
   return f;
 }
 
@@ -48,11 +40,12 @@ async function load(req) {
 router.post('/', handle(async (req, res) => {
   const moduleId = String(req.query.module || '');
   const name = String(req.query.name || '').replace(/[\\/\r\n"]/g, '_').trim().slice(0, 200);
-  if (!MODULE_IDS.includes(moduleId) || !req.user.canAccess(moduleId)) throw new HttpError(403, 'You cannot upload files here.');
+  if (!MODULE_IDS.includes(moduleId) || ['hrms', 'erm'].includes(moduleId) || !req.user.canAccess(moduleId)) throw new HttpError(403, 'You cannot upload files here.');
   if (!name) throw new HttpError(400, 'The file needs a name.');
   if (BLOCKED.test(name)) throw new HttpError(400, 'This file type is not allowed.');
   const tooBig = new HttpError(413, `The file is larger than ${MAX_MB} MB.`);
   if (Number(req.headers['content-length']) > MAX_MB * 1048576) throw tooBig;
+  await assertRoom(Number(req.headers['content-length']) || 0);
 
   let size = 0;
   const meter = new Transform({

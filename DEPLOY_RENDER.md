@@ -13,7 +13,7 @@ connects the two. ~20 minutes.
    - Network Access → add IP `0.0.0.0/0` (Render uses dynamic outbound IPs).
    - Copy the connection string (Drivers → Node), e.g.
      `mongodb+srv://USER:PASS@cluster0.xxxx.mongodb.net/tesco_master_crm?retryWrites=true&w=majority`
-2. The code pushed to **GitHub** (the `MASTER CRM` repo, with `Backend/` and `Frontend/`).
+2. The code pushed to **GitHub** (this folder is its own repository, `MASTER-CRM-TESCO/BACKEND`).
 
 ---
 
@@ -21,21 +21,18 @@ connects the two. ~20 minutes.
 
 ### Option A — Blueprint (uses `render.yaml`, recommended)
 1. Render dashboard → **New → Blueprint**.
-2. Connect the GitHub repo. Render detects `Backend/render.yaml`.
+2. Connect the GitHub repo. Render detects `render.yaml`.
 3. It creates a web service with build `npm install`, start `npm start`,
-   health check `/api/health`, root dir `Backend`. Click **Apply**.
+   health check `/api/health`. Click **Apply**.
 
 ### Option B — Manual
 1. **New → Web Service** → connect the repo.
 2. Settings:
-   - **Root Directory:** `Backend`   *(the backend lives in the Backend/ folder)*
+   - **Root Directory:** leave blank
    - **Runtime:** Node
    - **Build Command:** `npm install`
    - **Start Command:** `npm start`
    - **Health Check Path:** `/api/health`
-
-> If you instead push the **Backend folder as its own repo**, leave Root Directory blank
-> and delete the `rootDir` line from `render.yaml`.
 
 ---
 
@@ -48,6 +45,8 @@ connects the two. ~20 minutes.
 | `JWT_EXPIRES_IN` | `1d` |
 | `CLIENT_URL` | your Vercel URL(s), comma-separated, **no trailing slash** — e.g. `https://tesco-master-crm.vercel.app,https://crm.tescostructures.in` |
 | `ERM_API_URL` | address of the original ERM's server, the same value as `VITE_API_URL` in the ERM website's settings. Without it ERM shows "not connected" |
+| `HRMS_API_URL` | address of the original HRMS's server, the same value as `VITE_API_URL` in the HRMS website's settings. Without it HRMS shows "not connected" |
+| `MAX_STORAGE_MB` | optional, total space for uploads (2048 when not set) |
 | `SEED_PASSWORD` | optional, only used by `npm run seed` |
 
 Do **not** set `PORT` — Render provides it automatically and the server reads `process.env.PORT`.

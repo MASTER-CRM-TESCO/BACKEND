@@ -9,7 +9,8 @@ const LeadSchema = new mongoose.Schema({
   location: String, expectedStart: String, designReq: String,
   status: { type: String, default: 'NEW LEAD' },           // see lib/salesRules.js
   manager: { type: String, default: 'Unassigned' },        // assigned to
-  followUp: String, priority: String, notes: String,
+  followUp: String, followUpDone: Boolean, priority: String, notes: String, notesAt: String, notesBy: String,
+  designDetails: { type: Mixed, default: undefined },      // Design Requirement Form
   wizard: { type: Mixed, default: undefined },             // every answer of the Add Lead form
   attachments: { type: [Mixed], default: [] },             // { id, name, size } from /api/files
   history: [HistorySchema], createdBy: String,

@@ -91,7 +91,8 @@ function paymentRows(g, pays) {
   return names.map((project, i) => {
     const value = i === names.length - 1 ? left : Math.round(g.value * g.items.filter((x) => text(x.project) === project).reduce((s, x) => s + x.amount, 0) / all);
     left -= value;
-    const mine = [...pays.filter((p) => text(p.project) === project), ...(i ? [] : rest)], paid = mine.reduce((s, p) => s + num(p.amount), 0), out = Math.max(value - paid, 0);
+    const mine = [...pays.filter((p) => text(p.project) === project), ...(i ? [] : rest)];
+    const paid = pays.length ? mine.reduce((s, p) => s + num(p.amount), 0) : g.items.filter((x) => text(x.project) === project).reduce((s, x) => s + num(x.paid), 0), out = Math.max(value - paid, 0);
     return { ...base, key: `${g.po}::${project}`, project, value, paid, out, status: value > 0 && out <= 0.5 ? 'Paid' : paid > 0 ? 'Partial' : 'Unpaid', payOverdueDays: out > 0 ? g.payOverdueDays : 0, payments: mine, split: true };
   });
 }

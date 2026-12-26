@@ -354,6 +354,7 @@ router.get('/dashboard', handle(async (req, res) => {
     handoversPending: handovers.filter((h) => h.status === 'Submitted').length, handovers: handovers.filter((h) => h.status === 'Submitted'),
     updatesToday: todays.length, todays,
     pending: projects.filter((p) => p.status !== 'Completed' && !X.nobody(p.engineerName) && !p.updatedToday).map((p) => ({ id: p.id, projectName: p.projectName, engineerName: p.engineerName })),
+    sites: projects.map((p) => ({ id: p.id, projectName: p.projectName, location: p.location, engineerName: p.engineerName, status: p.status, overdue: p.overdue, updatedToday: p.updatedToday, lastUpdate: p.lastUpdate, dueDate: p.dueDate })),
     openMaterial: latest.filter((r) => r.materialRequired && r.materialStatus !== 'Delivered'),
   });
 }));

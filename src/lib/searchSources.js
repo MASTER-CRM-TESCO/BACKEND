@@ -20,8 +20,6 @@ const SOURCES = [
   { module: 'procurement', kind: 'Fabricator', link: '/procurement/fabricators', Model: proc('Supplier'), fields: ['vid', 'name', 'material', 'mobile'], scope: () => ({ type: 'Fabricator' }), view: (r) => ({ id: r.vid, title: r.name, sub: r.material }) },
   { module: 'procurement', kind: 'Project', link: '/procurement/projects', Model: proc('Project'), fields: ['id', 'name', 'code', 'client'], view: (r) => ({ id: r.id, title: r.name, sub: r.client }) },
   { module: 'procurement', kind: 'Challan', link: '/procurement/delivery-challan', Model: proc('DeliveryChallan'), fields: ['id', 'project', 'po'], view: (r) => ({ id: r.id, title: r.project || r.po || r.id, sub: r.status }) },
-  { module: 'hrms', kind: 'Employee', link: '/hrms/employees', Model: require('../models/hrms/Employee'), fields: ['employeeId', 'firstName', 'lastName', 'email', 'phone', 'departmentName'], view: (r) => ({ id: r.employeeId, title: `${r.firstName} ${r.lastName || ''}`.trim(), sub: r.designationTitle || r.departmentName }) },
-  { module: 'hrms', kind: 'Asset', link: '/hrms/assets', Model: require('../models/hrms/Asset'), fields: ['assetId', 'name', 'serial', 'emp'], view: (r) => ({ id: r.assetId, title: r.name, sub: r.emp || r.status }) },
 ];
 
 module.exports = { SOURCES, holds };

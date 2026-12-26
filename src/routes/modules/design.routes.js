@@ -21,8 +21,8 @@ router.get('/health', (req, res) => res.json({ success: true, module: 'design', 
 
 // ---- Requests ----
 // Status, assignment and approval change only through the actions below.
-const SERVER = ['source', 'sourceUser', 'status', 'assignedDesigner', 'assignedDate', 'estHours', 'approvedFiles', 'approvedBy', 'approvedDate', 'submittedBy', 'submittedAt', 'submissionCount', 'feedback', 'comments', 'history'];
-const NAMES = { clientName: 'customer name', projectName: 'project name', projectType: 'project type', designType: 'design type', dueDate: 'due date', leadId: 'lead ID', requestFrom: 'request from', requestedBy: 'requested by' };
+const SERVER = ['source', 'sourceUser', 'status', 'assignedDesigner', 'assignedDate', 'estHours', 'approvedFiles', 'approvedBy', 'approvedDate', 'submittedBy', 'submittedAt', 'submissionCount', 'feedback', 'comments', 'history', 'revisions'];
+const NAMES = { clientName: 'customer name', projectName: 'project name', projectType: 'project type', designType: 'design type', dueDate: 'due date', leadId: 'lead ID', requestFrom: 'request from', requestedBy: 'requested by', service: 'service / scope' };
 
 router.post('/requests', handle(async (req, res) => {
   headOnly(req);
@@ -58,7 +58,8 @@ router.post('/requests/:id/assign', handle(async (req, res) => {
   headOnly(req);
   const r = await load(req);
   const b = req.body || {}, to = text(b.designer);
-  if (['Approved', 'Completed', 'Waiting Review'].includes(r.status)) throw new HttpError(400, `This request is ${r.status.toLowerCase()} and cannot be reassigned now.`);
+  const reviewing = r.status === 'Waiting Review'; // the designer may change, the submission stays
+  if (['Approved', 'Completed'].includes(r.status) || (reviewing && (!to || to === 'Unassigned'))) throw new HttpError(400, `This request is ${r.status.toLowerCase()} and cannot be ${reviewing ? 'taken back' : 'reassigned'} now.`);
   const err = check(b, { dueDate: ['date'], priority: [PRIORITY] }, { labels: { dueDate: 'Due date' } });
   if (err) throw new HttpError(400, err);
   if (!to || to === 'Unassigned') {
@@ -69,11 +70,11 @@ router.post('/requests/:id/assign', handle(async (req, res) => {
   const account = await User.findOne({ name: to, isActive: true, access: { $elemMatch: { module: 'design', role: 'Design Team' } } });
   if (!account && !(await Designer.findOne({ name: to, status: 'Active' }))) throw new HttpError(400, 'Choose a member of the design team.');
   const doc = await change(r, {
-    assignedDesigner: to, assignedDate: ymd(), status: ['Revision', 'Rejected'].includes(r.status) ? r.status : 'Assigned',
+    assignedDesigner: to, assignedDate: ymd(), status: ['Revision', 'Rejected', 'Waiting Review'].includes(r.status) ? r.status : 'Assigned',
     ...(b.dueDate ? { dueDate: b.dueDate } : {}), ...(b.priority ? { priority: b.priority } : {}), ...(text(b.estHours) ? { estHours: text(b.estHours) } : {}),
   }, entry(req.user.name, `Assigned to ${to}`, [b.dueDate && `due ${b.dueDate}`, text(b.notes)].filter(Boolean).join(' · ')));
   if (r.assignedDesigner !== to) {
-    tellDesigner(doc, 'New task assigned', `${doc.id} · ${label(doc)} assigned to you${doc.dueDate ? ` · due ${doc.dueDate}` : ''}${text(b.notes) ? ` · ${text(b.notes)}` : ''}`);
+    if (b.notify !== false) tellDesigner(doc, 'New task assigned', `${doc.id} · ${label(doc)} assigned to you${doc.dueDate ? ` · due ${doc.dueDate}` : ''}${text(b.notes) ? ` · ${text(b.notes)}` : ''}`);
     tellDesigner(r, 'Task taken back', `${r.id} · ${label(r)} is now with ${to}.`, 'alert');
   }
   res.json({ success: true, data: doc });
@@ -90,16 +91,20 @@ router.post('/requests/:id/submit', handle(async (req, res) => {
   const r = await load(req);
   if (!['Assigned', 'In Progress', 'Revision', 'Rejected'].includes(r.status)) throw new HttpError(400, r.status === 'Waiting Review' ? 'This design is already waiting for the Design Head.' : `This request is ${r.status.toLowerCase()}, so nothing can be submitted.`);
   const b = req.body || {};
-  if (!b.file || !b.file.id) throw new HttpError(400, 'Choose the design file.');
+  const files = (Array.isArray(b.files) && b.files.length ? b.files : [b.file]).filter((f) => f && f.id);
+  if (!files.length) throw new HttpError(400, 'Choose the design file.');
   if (!text(b.category)) throw new HttpError(400, 'Choose the deliverable category.');
   const again = ['Revision', 'Rejected'].includes(r.status);
-  const sub = { ...pickFields(Submittal, b, ['id', 'status', 'submittedBy']), requestId: r.id, projectName: label(r), version: text(b.version) || `V${(r.submissionCount || 0) + 1}`, submittedBy: req.user.name, status: 'Pending Head Review' };
-  sub.id = await freeId(Submittal, 'design_submittals', { idPrefix: 'SUB', pad: 3 });
-  await Submittal.create(sub);
+  const version = text(b.version) || `v${(r.submissionCount || 0) + 1}.0`;
+  for (const file of files) {
+    const id = await freeId(Submittal, 'design_submittals', { idPrefix: 'SUB', pad: 3 });
+    await Submittal.create({ ...pickFields(Submittal, b, ['id', 'status', 'submittedBy', 'file']), id, file, requestId: r.id, projectName: label(r), version, submittedBy: req.user.name, status: 'Pending Head Review' });
+  }
   const doc = await change(r, {
     status: 'Waiting Review', submittedBy: req.user.name, submittedAt: new Date(), submissionCount: (r.submissionCount || 0) + 1,
+    revisions: (r.revisions || []).map((v) => (v.status === 'Pending' ? { ...(v.toObject ? v.toObject() : v), status: 'Submitted', newVersion: version } : v)),
     ...(text(b.remarks) ? { feedback: [...(r.feedback || []), { by: req.user.name, role: 'Design Team', action: 'Submitted', text: text(b.remarks), at: new Date() }] } : {}),
-  }, entry(req.user.name, again ? 'Resubmitted for approval' : 'Submitted for approval', `${b.file.name} · ${sub.version}`));
+  }, entry(req.user.name, again ? 'Resubmitted for approval' : 'Submitted for approval', `${files.map((f) => f.name).join(', ')} · ${version}`));
   tellHead(doc, again ? 'Design resubmitted for approval' : 'Design submitted for approval', `${doc.id} · ${label(doc)} by ${req.user.name}`);
   res.status(201).json({ success: true, data: doc });
 }));
@@ -130,10 +135,28 @@ router.post('/requests/:id/review', handle(async (req, res) => {
   res.json({ success: true, data: doc });
 }));
 
+// The Head asks for a further revision at any stage. It is numbered, and the task goes back to work.
+router.post('/requests/:id/revision', handle(async (req, res) => {
+  headOnly(req);
+  const r = await load(req), comments = text((req.body || {}).comments);
+  if (!comments) throw new HttpError(400, 'Write what has to change.');
+  if (!r.assignedDesigner || r.assignedDesigner === 'Unassigned') throw new HttpError(400, 'Assign a designer first.');
+  const rev = `Rev ${(r.revisions || []).length + 1}`, by = req.user.name;
+  const last = await Submittal.findOne({ requestId: r.id }).sort({ createdAt: -1 });
+  await Submittal.updateMany({ requestId: r.id, status: 'Pending Head Review' }, { status: OUTCOME.Revision.sub });
+  const doc = await change(r, {
+    status: 'In Progress',
+    revisions: [...(r.revisions || []), { rev, status: 'Pending', comments, by, designer: r.assignedDesigner, oldVersion: last ? `${(last.file || {}).name || ''} (${last.version})` : '', newVersion: '', date: ymd(), dueDate: ymd(new Date(Date.now() + 2 * 864e5)) }],
+    feedback: [...(r.feedback || []), { by, role: 'Design Head', action: `Revision Requested (${rev})`, text: comments, at: new Date() }],
+  }, entry(by, `Revision Requested (${rev})`, comments));
+  tellDesigner(doc, `Revision requested (${rev})`, `${doc.id} · ${label(doc)}: ${comments}`, 'alert');
+  res.status(201).json({ success: true, data: doc });
+}));
+
 router.post('/requests/:id/comments', handle(async (req, res) => {
   const r = await load(req), said = text((req.body || {}).text);
   if (!said) throw new HttpError(400, 'Write a comment first.');
-  const doc = await DesignRequest.findOneAndUpdate({ id: r.id }, { comments: [...(r.comments || []), { by: req.user.name, text: said, at: new Date() }] }, { new: true });
+  const doc = await DesignRequest.findOneAndUpdate({ id: r.id }, { comments: [...(r.comments || []), { by: req.user.name, role: isHead(req) ? 'Design Head' : 'Design Team', text: said, at: new Date() }] }, { new: true });
   const message = `${r.id} · ${label(r)}: ${said}`;
   if (isHead(req)) tellDesigner(r, `Comment from ${req.user.name}`, message); else tellHead(r, `Comment from ${req.user.name}`, message);
   res.status(201).json({ success: true, data: doc });
@@ -155,7 +178,7 @@ crud(router, 'designers', Designer, {
 crud(router, 'documents', Document, {
   idField: '_id', rules: { name: ['required'] }, labels: { name: 'File' },
   can: { update: (req, d) => isHead(req) || d.uploadedBy === req.user.name, remove: (req, d) => isHead(req) || d.uploadedBy === req.user.name },
-  before: { create(body, req) { body.uploadedBy = req.user.name; body.uploadDate = ymd(); if (!body.version) body.version = 'v1'; } },
+  before: { create(body, req) { body.uploadedBy = req.user.name; body.uploadDate = ymd(); if (!body.version) body.version = 'V1'; } },
 });
 
 // ---- Dashboard figures ----

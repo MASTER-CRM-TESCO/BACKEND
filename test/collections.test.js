@@ -5,13 +5,15 @@ const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
 
-const OWN = /^(master|sales|design|exec|hrms|erm|procurement)_[a-z_]+$/;
+const { OWN, assertOwnCollections } = require('../src/config/ownCollections');
 
-// Collections the six original portals keep in the shared database. Master CRM must never use them.
-const ORIGINAL = `accessroles assets departments design_activities design_boqs design_designers design_documents
+// Collections of the six original portals, read from their source code. Master CRM must never use them.
+const ORIGINAL = `accessroles allowances announcements appointments assets attendancerequests attendances comments complaints counters departments designs devicetokens handoveractivities handovercounters handovernotifications handovers leads leaverequests leaves locationpings
+  measurements negotiations orders payments payslips pipelines projects quotations reports settings teamtasks whatsappnotifications workscheduleshares
+  design_activities design_boqs design_designers design_documents
   design_drawings design_files design_notifications design_requests design_revisions design_submittals design_users
   designations employees ep_notifications ho_handovers ho_notifications managers material_counters
-  material_requests notifications purchase_challans purchase_files purchase_form_files purchase_forms purchase_invoices
+  material_requests notifications purchase_challans purchase_creation_history purchase_files purchase_form_files purchase_forms purchase_invoices
   purchase_managers purchase_orders purchase_payments purchase_project_history purchase_project_payments purchase_projects purchase_suppliers
   users`.split(/\s+/);
 
@@ -29,7 +31,14 @@ console.log('Collections');
 t('every collection has a Master CRM prefix', () => assert.deepStrictEqual(names.filter((n) => !OWN.test(n)), []));
 t('no collection of an original portal is used', () => assert.deepStrictEqual(names.filter((n) => ORIGINAL.includes(n)), []));
 t('no two models share a collection', () => assert.strictEqual(new Set(names).size, names.length));
+t('no original collection would pass the rule', () => assert.deepStrictEqual(ORIGINAL.filter((n) => OWN.test(n)), []));
+t('the server refuses to start with a foreign collection', () => {
+  assert.doesNotThrow(assertOwnCollections);
+  mongoose.model('Foreign', new mongoose.Schema({}, { autoIndex: false, autoCreate: false }), 'leads');
+  assert.throws(assertOwnCollections, /leads/);
+  mongoose.deleteModel('Foreign');
+});
 t('accounts are stored in master_users', () => assert.strictEqual(mongoose.model('User').collection.name, 'master_users'));
 
-console.log(`\n${4 - fail} passed, ${fail} failed`);
+console.log(`\n${6 - fail} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

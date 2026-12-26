@@ -11,8 +11,8 @@ const S = new mongoose.Schema({
   dateOfOrder: String, proposalRef: String, size: String,
   design3d: Boolean, design2d: Boolean, transportClientScope: String, scaffoldingClientScope: String,
   startDate: String, completionDate: String, leadTime: String,
-  paymentTerms: { type: [Mixed], default: [] },            // { term, percentage, value }
-  declaration: Boolean, signature: String, attachments: { type: [Mixed], default: [] },
+  paymentTerms: { type: [Mixed], default: [] },            // { term, percentage, value, collected }
+  siteEngineerVisit: Boolean, declaration: Boolean, signature: String, attachments: { type: [Mixed], default: [] },
   createdBy: String,
 }, { timestamps: true, strict: false });
 module.exports = mongoose.model('SalesOrder', S, 'sales_orders');

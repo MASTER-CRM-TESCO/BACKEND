@@ -10,6 +10,8 @@ const S = new mongoose.Schema({
   notes: String, paymentDate: String, status: String,      // Paid / Partial / Pending / Overdue
   invoiceFile: Mixed, reminderSentAt: String,
   log: { type: [Mixed], default: [] },                     // { at, by, amount, method, transactionId, note }
+  billing: { type: Mixed, default: undefined },            // client and project details, when typed on the payment
+  notesLog: { type: [Mixed], default: [] },                // { at, by, text }
   createdBy: String,
 }, { timestamps: true, strict: false });
 module.exports = mongoose.model('SalesPayment', S, 'sales_payments');

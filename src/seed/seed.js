@@ -57,8 +57,6 @@ if (require.main === module) {
   const { seedExecution } = require('./seedExecution');
   const { seedDesign } = require('./seedDesign');
   const { seedProcurement } = require('./seedProcurement');
-  const { seedHrms } = require('./seedHrms');
-  const { seedErm } = require('./seedErm');
   connectDB()
     .then(async () => {
       const u = await seed();
@@ -67,8 +65,6 @@ if (require.main === module) {
       console.log('[seed] execution —', JSON.stringify(await seedExecution()));
       console.log('[seed] design —', JSON.stringify(await seedDesign()));
       console.log('[seed] procurement —', JSON.stringify(await seedProcurement()));
-      console.log('[seed] hrms —', JSON.stringify(await seedHrms()));
-      console.log('[seed] erm —', JSON.stringify(await seedErm()));
       return mongoose.connection.close();
     })
     .then(() => process.exit(0))

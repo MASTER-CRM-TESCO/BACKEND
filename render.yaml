@@ -1,14 +1,11 @@
 # Render Blueprint for the Tesco Master CRM backend.
 # In Render: New → Blueprint → pick this repo. Render reads this file.
-# NOTE: rootDir is "Backend" because the backend lives in the Backend/ folder
-# of the "MASTER CRM" repo (alongside Frontend/). If you push the Backend
-# folder as its own repo instead, remove the rootDir line.
+# This folder is its own repository, so there is no rootDir.
 services:
   - type: web
     name: tesco-master-crm-api
     runtime: node
     plan: free
-    rootDir: Backend
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/health
@@ -28,3 +25,5 @@ services:
         sync: false                  # optional, only used by `npm run seed`
       - key: ERM_API_URL
         sync: false                  # address of the original ERM's server (VITE_API_URL of the ERM website)
+      - key: HRMS_API_URL
+        sync: false                  # address of the original HRMS's server (VITE_API_URL of the HRMS website)

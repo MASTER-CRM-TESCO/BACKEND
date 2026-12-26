@@ -14,8 +14,8 @@ const Handover = require('../../models/execution/Handover');
 const { sendHandover } = require('../../lib/execution');
 const { notify } = require('../../lib/notify');
 const { num, inr } = require('../../lib/money');
-const { ymd, stamp, daysBetween } = require('../../lib/dates');
-const { LEAD_STATUS, CLOSED, STAGES, APPT_STATUS, stageOf, isUnassigned } = require('../../lib/salesRules');
+const { ymd, hm, stamp, daysBetween } = require('../../lib/dates');
+const { LEAD_STATUS, STAGES, APPT_STATUS, stageOf, isUnassigned } = require('../../lib/salesRules');
 
 const OFFICE = ['Sales Coordinator', 'Sales Head'];
 const isManagerOnly = (user) => only(user, 'sales', 'Sales Manager', ...OFFICE);
@@ -69,6 +69,8 @@ function keepOwner(body, prev, req) {
 
 // ---- Leads ----
 async function syncPipeline(lead, statusChanged) {
+  // A lead in Junk leaves the pipeline, as in the original portal.
+  if (lead.status === 'JUNK') { await Pipeline.deleteOne({ leadId: lead.id }); return; }
   const value = num(lead.projectValue);
   if (value <= 0) return;
   const manager = isUnassigned(lead.manager) ? '' : lead.manager;
@@ -84,7 +86,7 @@ function tidyLead(body) {
   if ('projectValue' in body && !blank(body.projectValue)) body.projectValue = String(num(body.projectValue));
 }
 crud(router, 'leads', Lead, {
-  idPrefix: 'LD', idStart: 1700, scope: mine, locked: ['history'],
+  idPrefix: 'LD', idStart: 1700, scope: mine, locked: ['history', 'followUpDone', 'notesAt', 'notesBy'],
   labels: { name: 'Customer name', phone: 'Phone number', source: 'Lead source', services: 'Service' },
   rules: { name: ['required'], phone: ['required', 'phone'], email: ['email'], status: [LEAD_STATUS], projectValue: ['amount'], followUp: ['date'] },
   before: {
@@ -104,6 +106,11 @@ crud(router, 'leads', Lead, {
       if (body.status && body.status !== prev.status) add(`Status changed from ${prev.status} to ${body.status}`, remark);
       if (body.manager && body.manager !== prev.manager) add(`Assigned to ${body.manager}`);
       if (req.body.edited) add('Lead details updated via edit form');
+      if ('notes' in body && (body.notes || '') !== (prev.notes || '')) { Object.assign(body, { notesAt: new Date().toISOString(), notesBy: req.user.name }); if (!req.body.edited) add('Remarks updated', body.notes); }
+      if ('designReq' in body && (body.designReq || '') !== (prev.designReq || '')) add(`Design requirement set to ${body.designReq || 'none'}`);
+      if (body.source && body.source !== prev.source && !req.body.edited) add(`Lead source changed to ${body.source}`);
+      if (body.designDetails) add('Design requirement details saved');
+      if ('followUp' in body && body.followUp) body.followUpDone = false;
     },
   },
   after: {
@@ -135,7 +142,7 @@ router.post('/leads/:id/follow-up', handle(async (req, res) => {
   }
   const message = none ? 'Follow-up done. No further follow-up needed.' : `Follow-up done. Next on ${next.slice(0, 10).split('-').reverse().join('-')} at ${next.slice(11, 16)}`;
   const doc = await Lead.findOneAndUpdate({ _id: lead._id }, {
-    followUp: none ? '' : next, history: [...(lead.history || []), { timestamp: stamp(), message, remark, by: req.user.name }],
+    followUp: none ? lead.followUp || '' : next, followUpDone: !!none, history: [...(lead.history || []), { timestamp: stamp(), message, remark, by: req.user.name }],
   }, { new: true });
   await syncPipeline(doc);
   res.json({ success: true, data: doc });
@@ -149,8 +156,8 @@ function checkTimes(a) {
 }
 crud(router, 'appointments', Appointment, {
   idField: '_id', scope: mine,
-  locked: ['startedAt', 'completedAt', 'completedBy', 'cancelledAt', 'cancelledBy', 'rescheduledAt', 'rescheduledBy', 'rescheduleHistory'],
-  rules: { customer: ['required'], date: ['required', 'date'], phone: ['phone'], status: [APPT_STATUS], type: [['Appointment', 'Site Visit']] },
+  locked: ['startedAt', 'startTime', 'googleLocation', 'completedAt', 'completedBy', 'rescheduleStatus', 'cancelledAt', 'cancelledBy', 'rescheduledAt', 'rescheduledBy', 'rescheduleHistory'],
+  rules: { customer: ['required'], date: ['required', 'date'], phone: ['required', 'phone'], location: ['required'], status: [APPT_STATUS], type: [['Appointment', 'Site Visit']] },
   before: {
     async create(body, req) {
       const lead = await leadFor(body, req);
@@ -197,14 +204,23 @@ const step = (path, fn) => router.post(`/appointments/:id/${path}`, handle(async
   if (title) tell(a.manager, 'appointment', title, `${a.customer || a.title}: ${message}.`, '/sales/appointments');
   res.json({ success: true, data: doc });
 }));
-step('start', (a) => {
+step('start', (a, b) => {
   if (a.status === 'Started') throw new HttpError(400, 'Already started.');
-  return { set: { status: 'Started', startedAt: new Date().toISOString() }, message: `${a.type} started` };
+  if (!/^\d{2}:\d{2}$/.test(b.startTime || '')) throw new HttpError(400, 'Start time is required.');
+  const place = String(b.googleLocation || a.location || '').slice(0, 1000);
+  return { set: { status: 'Started', startedAt: new Date().toISOString(), startTime: b.startTime, googleLocation: place }, message: `${a.type} started at ${b.startTime}${place && place !== a.location ? `. Location: ${place}` : ''}` };
 });
 step('complete', (a, b, req) => {
   const set = { status: 'Completed', completedAt: new Date().toISOString(), completedBy: req.user.name, outcome: b.outcome || '', measurement: b.measurement || '', designRequest: b.designRequest || '' };
-  if (b.siteImage && b.siteImage.id) set.siteImage = { id: String(b.siteImage.id), name: String(b.siteImage.name || '') };
-  else if (a.type === 'Site Visit') throw new HttpError(400, 'Upload a site image to complete the visit.');
+  const image = (f) => (f && f.id ? { id: String(f.id), name: String(f.name || '') } : undefined);
+  if (image(b.siteImage)) set.siteImage = image(b.siteImage);
+  if (image(b.measurementImage)) set.measurementImage = image(b.measurementImage);
+  // A site visit cannot be ended without its measurement, remarks and site image.
+  if (a.type === 'Site Visit') {
+    if (blank(b.measurement)) throw new HttpError(400, 'Measurement note is required to end the visit.');
+    if (!set.siteImage) throw new HttpError(400, 'Upload a site image to complete the visit.');
+    if (blank(b.outcome)) throw new HttpError(400, 'Remarks are required to end the visit.');
+  }
   const extra = [b.outcome, b.measurement && `Measurement: ${b.measurement} sq ft`, b.designRequest && b.designRequest !== 'None' && `Design request: ${b.designRequest}`].filter(Boolean).join('. ');
   return { set, message: `${a.type} completed${extra ? `. ${extra}` : ''}`, title: `${a.type} Completed` };
 });
@@ -220,10 +236,23 @@ step('reschedule', (a, b, req) => {
   const at = new Date().toISOString();
   const entry = { oldDate: a.date, oldTime: [a.timeStart, a.timeEnd].filter(Boolean).join(' - '), newDate: b.date, newTime: `${b.timeStart} - ${b.timeEnd}`, reason: b.reason, by: req.user.name, at };
   return {
-    set: { date: b.date, timeStart: b.timeStart, timeEnd: b.timeEnd, status: a.manager ? 'Assigned' : 'Waiting', rescheduledAt: at, rescheduledBy: req.user.name, rescheduleHistory: [...(a.rescheduleHistory || []), entry] },
+    set: { date: b.date, timeStart: b.timeStart, timeEnd: b.timeEnd, status: a.manager ? 'Assigned' : 'Waiting', rescheduledAt: at, rescheduleStatus: isManagerOnly(req.user) ? 'Pending' : '', rescheduledBy: req.user.name, rescheduleHistory: [...(a.rescheduleHistory || []), entry] },
     message: `${a.type} rescheduled from ${when(a)} to ${when(b)}. Reason: ${b.reason}`, title: `${a.type} Rescheduled`,
   };
 });
+
+// A manager's reschedule waits for the coordinator or head to accept or decline it.
+router.post('/appointments/:id/reschedule-decision', requireRole('sales', ...OFFICE), handle(async (req, res) => {
+  const a = await Appointment.findOne(byId(req.params.id, '_id'));
+  if (!a) throw new HttpError(404, 'Record not found.');
+  if (a.rescheduleStatus !== 'Pending') throw new HttpError(400, 'There is no reschedule request to answer.');
+  const status = { accept: 'Accepted', decline: 'Declined' }[(req.body || {}).decision];
+  if (!status) throw new HttpError(400, 'Choose accept or decline.');
+  const doc = await Appointment.findOneAndUpdate({ _id: a._id }, { rescheduleStatus: status }, { new: true });
+  await onLead(a.leadId, req, `Reschedule ${status.toLowerCase()} for "${a.title}" (${when(a)})`);
+  tell(a.manager, 'appointment', `Reschedule ${status}`, `${a.customer || a.title} on ${when(a)}: ${status.toLowerCase()} by ${req.user.name}.`, '/sales/appointments');
+  res.json({ success: true, data: doc });
+}));
 
 // ---- Quotations ----
 const setFile = (body) => {
@@ -311,7 +340,7 @@ function settleOrder(o) {
     if (o.paymentTerms.some((t) => blank(t.term) || !(num(t.percentage) > 0))) throw new HttpError(400, 'Every payment term needs a name and a percentage.');
     const total = o.paymentTerms.reduce((s, t) => s + num(t.percentage), 0);
     if (Math.abs(total - 100) > 0.01) throw new HttpError(400, `Payment terms must add up to 100%. They add up to ${Number(total.toFixed(2))}%.`);
-    o.paymentTerms = o.paymentTerms.map((t) => ({ term: String(t.term), percentage: num(t.percentage), value: Math.round(num(o.value) * num(t.percentage)) / 100 }));
+    o.paymentTerms = o.paymentTerms.map((t) => ({ term: String(t.term), percentage: num(t.percentage), value: Math.round(num(o.value) * num(t.percentage)) / 100, ...(t.collected ? { collected: true } : {}) }));
   }
 }
 crud(router, 'orders', Order, {
@@ -342,6 +371,18 @@ crud(router, 'orders', Order, {
   },
 });
 
+// Tick a payment term as collected, or back to pending.
+router.post('/orders/:id/milestones/:i', handle(async (req, res) => {
+  const o = await Order.findOne({ $and: [byId(req.params.id), mineOrders(req)] });
+  if (!o) throw new HttpError(404, 'Record not found.');
+  const i = Number(req.params.i), collected = !!(req.body || {}).collected;
+  if (!o.paymentTerms || !o.paymentTerms[i]) throw new HttpError(404, 'This payment term does not exist.');
+  const terms = o.paymentTerms.map((t, j) => (j === i ? { ...t, collected } : t));
+  const doc = await Order.findOneAndUpdate({ _id: o._id }, { paymentTerms: terms }, { new: true });
+  await onLead(o.leadId, req, `Payment milestone "${terms[i].term}" marked as ${collected ? 'collected' : 'pending'}`);
+  res.json({ success: true, data: doc });
+}));
+
 // ---- Payments ----
 function paymentStatus(p) {
   const pending = num(p.pendingPayments);
@@ -349,7 +390,7 @@ function paymentStatus(p) {
   if (p.dueDate && p.dueDate < ymd()) return 'Overdue';
   return num(p.amountCollected) > 0 ? 'Partial' : 'Pending';
 }
-const METHODS = ['Bank Transfer', 'UPI', 'Cheque', 'Cash'];
+const METHODS = ['Bank Transfer', 'UPI', 'Cheque', 'Cash', 'Card', 'Other'];
 const AMOUNTS = ['orderValue', 'amountCollected', 'pendingPayments', 'upcomingDues', 'overduePayments', 'invoiceValue'];
 function settlePayment(body, prev = {}) {
   for (const k of AMOUNTS) if (blank(body[k])) delete body[k];
@@ -364,8 +405,8 @@ router.get('/payments', handle(async (req, res) => {
   res.json({ success: true, data: rows.map((r) => { const p = r.toObject ? r.toObject() : { ...r }; p.status = paymentStatus(p); return p; }) });
 }));
 crud(router, 'payments', Payment, {
-  idPrefix: 'INV', idStart: 1000, scope: mine, locked: ['status', 'log', 'reminderSentAt'],
-  labels: { orderValue: 'Order value' },
+  idPrefix: 'INV', idStart: 1000, ownId: /^[A-Z0-9][A-Z0-9/-]{0,39}$/, scope: mine, locked: ['status', 'log', 'reminderSentAt', 'notesLog'],
+  labels: { id: 'Invoice ID', orderValue: 'Order value' },
   rules: { customer: ['required'], orderValue: ['required', 'positive'], ...Object.fromEntries(AMOUNTS.slice(1).map((k) => [k, ['amount']])), method: [METHODS], dueDate: ['date'], paymentDate: ['date'] },
   before: {
     async create(body, req) {
@@ -420,6 +461,34 @@ router.post('/payments/:id/log', handle(async (req, res) => {
   tell(p.manager, 'payment', 'Payment Received', `${inr(amount)} from ${p.customer} (${p.id}). ${inr(set.pendingPayments)} pending.`, '/sales/payment-collection');
   res.json({ success: true, data: doc });
 }));
+// Everything still pending has been received.
+router.post('/payments/:id/collect', handle(async (req, res) => {
+  const p = await onePayment(req), pending = num(p.pendingPayments);
+  if (pending <= 0) throw new HttpError(400, 'Nothing is pending on this record.');
+  const set = { amountCollected: num(p.amountCollected) + pending, pendingPayments: 0, upcomingDues: 0, overduePayments: 0, status: 'Paid', paymentDate: ymd() };
+  set.log = [...(p.log || []), { at: ymd(), by: req.user.name, amount: pending, method: p.method || '', transactionId: '', note: 'Marked as fully collected' }];
+  const doc = await Payment.findOneAndUpdate({ _id: p._id }, set, { new: true });
+  await onLead(p.leadId, req, `${p.id} marked as fully collected (${inr(pending)})`);
+  tell(p.manager, 'payment', 'Payment Received', `${inr(pending)} from ${p.customer} (${p.id}). Fully collected.`, '/sales/payment-collection');
+  res.json({ success: true, data: doc });
+}));
+router.post('/payments/:id/note', handle(async (req, res) => {
+  const p = await onePayment(req), text = String((req.body || {}).text || '').trim();
+  if (!text) throw new HttpError(400, 'Write a note first.');
+  const doc = await Payment.findOneAndUpdate({ _id: p._id }, { notesLog: [...(p.notesLog || []), { at: new Date().toISOString(), by: req.user.name, text: text.slice(0, 5000) }] }, { new: true });
+  res.json({ success: true, data: doc });
+}));
+// Billing details: what was typed on the payment, then the order, then the lead.
+router.get('/payments/:id/billing', handle(async (req, res) => {
+  const p = await onePayment(req);
+  const [o, l] = p.leadId ? await Promise.all([Order.findOne({ leadId: p.leadId }), Lead.findOne({ id: p.leadId })]) : [];
+  const a = o || {}, b = l || {}, own = p.billing || {};
+  const from = {
+    clientName: a.client || p.customer, projectLocation: a.location || b.location, contactDetails: a.contact || [b.phone, b.email].filter(Boolean).join(' / '), billingName: a.billingName || p.customer,
+    mobileNumber: a.mobile || b.phone, altMobile: a.altMobile, gstNumber: a.gst, email: b.email, salesperson: a.salesperson || p.manager, siteAddress: a.siteAddress || b.location, billingAddress: a.billingAddress,
+  };
+  res.json({ success: true, data: Object.fromEntries(Object.entries(from).map(([k, v]) => [k, k in own ? own[k] : v || ''])) });
+}));
 router.post('/payments/:id/reminder', handle(async (req, res) => {
   const p = await onePayment(req);
   if (num(p.pendingPayments) <= 0) throw new HttpError(400, 'Nothing is pending on this record.');
@@ -445,7 +514,8 @@ const dayOf = (r, ...keys) => {
   return r.createdAt ? ymd(new Date(r.createdAt)) : '';
 };
 const sum = (arr, k) => arr.reduce((s, p) => s + num(p[k]), 0);
-const isOverdue = (l, today) => /^\d{4}-\d{2}-\d{2}/.test(l.followUp || '') && l.followUp.slice(0, 10) < today && !CLOSED.includes(l.status);
+// As in the original portals: every open follow-up that has passed or was never scheduled.
+const isOverdue = (l) => !l.followUpDone && l.status !== 'JUNK' && (!/^\d{4}-\d{2}-\d{2}/.test(l.followUp || '') || l.followUp.slice(0, 16) < `${ymd()}T${hm()}`);
 
 function summary({ leads, appts, quotes, orders, payments, pipeline }, today) {
   const st = (s) => leads.filter((l) => l.status === s).length;
@@ -456,7 +526,7 @@ function summary({ leads, appts, quotes, orders, payments, pipeline }, today) {
       total: leads.length, unassigned: leads.filter((l) => isUnassigned(l.manager)).length,
       newLeads: st('NEW LEAD'), hot: st('HOT'), warm: st('WARM'), cold: st('COLD'), junk: st('JUNK'), lost: st('LOST'),
       apptFixed: st('APPT FIXED'), quotationSend: st('QUOTATION SEND'), orderConfirmed: orders.length,
-      overdue: leads.filter((l) => isOverdue(l, today)).length,
+      overdue: leads.filter((l) => isOverdue(l)).length,
     },
     appointments: {
       total: meets.length, completed: done(meets), visitsPlanned: visits.length, visitsCompleted: done(visits),

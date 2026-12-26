@@ -13,7 +13,7 @@ const JOBS = {
     const Payment = require('../models/sales/Payment');
     const { CLOSED } = require('./salesRules');
     const ISO = /^\d{4}-\d{2}-\d{2}/;
-    for (const l of await Lead.find({ status: { $nin: CLOSED } })) {
+    for (const l of await Lead.find({ status: { $nin: CLOSED }, followUpDone: { $ne: true } })) {
       if (!ISO.test(l.followUp || '') || l.followUp.slice(0, 10) > today) continue;
       const day = l.followUp.slice(0, 10);
       notify('sales', {

@@ -21,7 +21,7 @@ const NAMED = [
   ['design/Document', ['uploadedBy']], ['design/Submittal', ['submittedBy']],
   ['execution/Project', ['engineerName']], ['execution/DailyReport', ['engineerName']],
   ['execution/MaterialRequest', ['engineerName', 'requestedBy']],
-  ['execution/Handover', ['salespersonName', 'salesManager']], ['execution/WorkSchedule', ['assignee']], ['procurement/Project', ['salespersonName']], ['hrms/Employee', ['assignedTo']], ['hrms/Department', ['manager']],
+  ['execution/Handover', ['salespersonName', 'salesManager']], ['execution/WorkSchedule', ['assignee']], ['procurement/Project', ['salespersonName']],
   ['master/Notification', ['userName']],
 ];
 
@@ -32,9 +32,6 @@ async function renameEverywhere(from, to) {
     for (const f of fields) await Model.updateMany({ [f]: from }, { [f]: to });
   }
   await require('../models/execution/Project').updateMany({ 'dailyTasks.assignee': from }, { $set: { 'dailyTasks.$[t].assignee': to } }, { arrayFilters: [{ 't.assignee': from }] });
-  // The staff record of the same person keeps the same name.
-  const Employee = require('../models/hrms/Employee'), [firstName, ...rest] = to.trim().split(/\s+/);
-  for (const e of await Employee.find({})) if (`${e.firstName} ${e.lastName || ''}`.trim() === from) await Employee.findOneAndUpdate({ _id: e._id }, { firstName, lastName: rest.join(' ') });
 }
 
 function assertAccount(b, partial) {

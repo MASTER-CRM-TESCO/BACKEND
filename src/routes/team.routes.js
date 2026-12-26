@@ -14,7 +14,7 @@ const HEADS = {
 
 const view = (moduleId) => (u) => ({
   _id: u._id, name: u.name, email: u.email, employeeId: u.employeeId || '', phone: u.phone || '',
-  designation: u.designation || '', isActive: u.isActive, lastLoginAt: u.lastLoginAt || null, createdAt: u.createdAt,
+  designation: u.designation || '', isActive: u.isActive, lastLoginAt: u.lastLoginAt || null, passwordSetAt: u.passwordSetAt || null, createdAt: u.createdAt,
   role: u.isSuperAdmin ? 'Managing Director' : (u.access.find((g) => g.module === moduleId) || {}).role,
 });
 

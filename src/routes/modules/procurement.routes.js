@@ -83,11 +83,14 @@ async function orderLines(b, old, admin) {
     const project = projects.find((p) => same(p, it.project)) || (projects.length === 1 || quick ? projects[0] : '');
     if (!project) throw new HttpError(400, `${n}: choose the project for this material.`);
     const dates = admin || !prev ? {} : { dueDate: prev.dueDate }; // a Purchase Manager is not shown payment dates
-    return { ...h, projects, project, sort: i, ...Object.fromEntries(LINE.map((k) => [k, text(it[k])])), ...dates, id: prev ? prev.id : lineId(), unit: text(it.unit) || 'Nos', qty, rate, received, gstPct: fab ? 0 : num(it.gstPct), weight: num(it.weight) };
+    const paid = admin && it.paid !== undefined ? num(it.paid) : prev ? num(prev.paid) : 0;
+    if (paid < 0) throw new HttpError(400, `${n}: amounts cannot be negative.`);
+    return { ...h, paid, projects, project, sort: i, ...Object.fromEntries(LINE.map((k) => [k, text(it[k])])), ...dates, id: prev ? prev.id : lineId(), unit: text(it.unit) || 'Nos', qty, rate, received, gstPct: fab ? 0 : num(it.gstPct), weight: num(it.weight) };
   });
 }
 
-// The amount paid is the sum of the vendor payments. It is kept on the order's first line.
+// The amount paid is the sum of the vendor payments, kept on the order's first line. Until
+// there is a payment, it is the amount typed on the order itself.
 async function syncPaid(po) {
   const lines = (await Order.find({ po })).sort((a, b) => num(a.sort) - num(b.sort)), paid = (await Payment.find({ po })).reduce((s, p) => s + num(p.amount), 0);
   for (const [i, l] of lines.entries()) { const v = i ? 0 : paid; if (num(l.paid) !== v) await save(Order, l, { paid: v }); }
@@ -122,9 +125,20 @@ router.patch('/orders/:po', handle(async (req, res) => {
     const keep = { po: old.po, poType: old.poType, invoice: first.invoice || null, attachments: first.attachments || [], mrRef: first.mrRef || '', createdBy: first.createdBy, ...files };
     for (const l of lines) { const doc = saved.find((s) => s.id === l.id); if (doc) await save(Order, doc, { ...l, ...keep }); else await Order.create({ ...l, ...keep }); }
     for (const s of saved) if (!lines.some((l) => l.id === s.id)) await Order.findOneAndDelete({ _id: s._id });
-    await syncPaid(old.po);
+    if (await Payment.countDocuments({ po: old.po })) await syncPaid(old.po);
   } else for (const s of saved) await save(Order, s, files);
   send(res, orderView(req, await oneOrder(old.po)));
+}));
+
+// The paid amount typed on an order that has no payment entries yet.
+router.post('/orders/:po/paid', handle(async (req, res) => {
+  adminOnly(req, 'change what was paid');
+  const g = await oneOrder(req.params.po), paid = Number((req.body || {}).paid);
+  if (!Number.isFinite(paid) || paid < 0) throw new HttpError(400, 'Paid amount cannot be negative.');
+  if (await Payment.countDocuments({ po: g.po })) throw new HttpError(409, 'This PO has payment entries. Edit those instead.');
+  const lines = (await Order.find({ po: g.po })).sort((a, b) => num(a.sort) - num(b.sort));
+  for (const [i, l] of lines.entries()) await save(Order, l, { paid: i ? 0 : paid });
+  send(res, await oneOrder(g.po));
 }));
 
 router.delete('/orders/:po', handle(async (req, res) => {
@@ -141,6 +155,14 @@ router.post('/orders-relink', handle(async (req, res) => {
   if (!from || !to) throw new HttpError(400, 'Pick the project to move these purchase orders into.');
   if (!(await Project.findOne({ name: to }))) throw new HttpError(400, 'Pick a project from the list.');
   send(res, { moved: await renameProject(from, to) });
+}));
+
+// A line whose project is not one of its order's projects goes back to the order's first project.
+router.post('/orders-reconcile', handle(async (req, res) => {
+  adminOnly(req, 'correct project mappings');
+  const lines = await Order.find({}), wrong = lines.filter((l) => (l.projects || []).length && !l.projects.some((p) => same(p, l.project)));
+  for (const l of wrong) await save(Order, l, { project: l.projects[0] });
+  send(res, { scanned: lines.length, fixed: wrong.length, orders: [...new Set(wrong.map((l) => l.po))] });
 }));
 
 // ---- Vendors and fabricators ----
@@ -249,6 +271,23 @@ crud(router, 'projects', Project, {
   },
 });
 
+// A purchase order typed on the project form: a new order for this project, or a document for
+// one that already belongs to it.
+router.post('/projects/:id/attach-po', handle(async (req, res) => {
+  const p = await need(Project, req.params.id, 'id', 'Project'), b = req.body || {}, po = poKey(b.poNumber), files = refs([b.file]);
+  if (!/^[A-Z0-9][A-Z0-9 _./-]*$/.test(po)) throw new HttpError(400, 'Enter a PO number.');
+  const err = check(b, { poDate: ['date'], poAmount: ['amount'] }, { labels: { poDate: 'PO date', poAmount: 'PO amount' } });
+  if (err) throw new HttpError(400, err);
+  const lines = await Order.find({ po });
+  if (!lines.length) {
+    await Order.create({ id: lineId(), sort: 0, po, poType: '', poDate: text(b.poDate) || ymd(), project: p.name, projects: [p.name], material: 'Purchase Order', qty: 1, unit: 'Lot', rate: num(b.poAmount), gstPct: 0, attachments: files, createdBy: req.user.name });
+    return res.status(201).json({ success: true, message: `${po} created` });
+  }
+  if (!lines.some((l) => [l.project, ...(l.projects || [])].some((n) => same(n, p.name)))) throw new HttpError(409, `belongs to ${lines[0].project || 'another project'}`);
+  if (files.length) for (const l of lines) await save(Order, l, { attachments: [...(l.attachments || []), ...files] });
+  res.json({ success: true, message: files.length ? `document added to ${po}` : `${po} is already linked` });
+}));
+
 // Proposals, handover forms and design records of a project.
 const KINDS = { proposal: 'FRM-PR', handover: 'FRM-HO', design: 'FRM-DS' };
 const formGate = (req, kind) => { if (kind !== 'design') adminOnly(req, 'use proposals and handover forms'); };
@@ -307,6 +346,9 @@ router.get('/vendor-payments', handle(async (req, res) => {
 }));
 router.post('/vendor-payments', handle(async (req, res) => {
   const body = await vendorPayment(req.body || {});
+  const g = await oneOrder(body.po);
+  // An amount typed on the order before its first payment entry stays in the total.
+  if (g.paid > 0 && !(await Payment.countDocuments({ po: body.po }))) await Payment.create({ po: body.po, vid: g.vid, project: body.project, amount: g.paid, date: g.poDate || body.date, method: '', remarks: 'Paid earlier, recorded on the order', id: await freeId(Payment, 'procurement_vendor-payments', { idPrefix: 'PMT', pad: 3 }), createdBy: req.user.name, events: [{ action: 'recorded', by: req.user.name, at: new Date() }] });
   const p = await Payment.create({ ...body, id: await freeId(Payment, 'procurement_vendor-payments', { idPrefix: 'PMT', pad: 3 }), createdBy: req.user.name, events: [{ action: 'recorded', by: req.user.name, at: new Date() }] });
   await syncPaid(body.po);
   send(res, p, 201);
@@ -338,15 +380,24 @@ const collected = (payments, value) => {
   const collectionSoFar = payments.reduce((s, p) => s + num(p.amount), 0);
   return { payments, collectionSoFar, condition: !payments.length ? 'Payment Pending' : value > 0 && collectionSoFar >= value ? 'Completed' : 'Ongoing' };
 };
+// The collection record kept on a project's page: condition, collection and installments.
+const recordInput = (b, had = []) => {
+  if (!Array.isArray(b.installments)) return null;
+  const rows = b.installments.filter((p) => num(p.amount) > 0 || text(p.date)), err = check(b, { condition: [['Payment Pending', 'Ongoing', 'Completed']], collectionSoFar: ['amount'], collectionAmount: ['amount'], collectionDate: ['date'], collectionMethod: [P.METHODS] });
+  if (err) throw new HttpError(400, err);
+  // `n` is the receipt the row came from, so its method and reference stay with it.
+  const payments = rows.map((p) => { const e = check(p, { date: ['date'] }); if (e || num(p.amount) <= 0) throw new HttpError(400, e || 'Every installment needs an amount.'); return { ...(p.n != null && had[p.n] ? had[p.n] : {}), amount: num(p.amount), date: text(p.date) }; });
+  return { payments, condition: b.condition || 'Payment Pending', collectionSoFar: payments.length ? payments.reduce((s, p) => s + p.amount, 0) : num(b.collectionSoFar), collectionAmount: num(b.collectionAmount), collectionDate: text(b.collectionDate), collectionMethod: text(b.collectionMethod), update: text(b.update) };
+};
 const receiptsOf = (r) => (r.payments || []).map((p) => plain(p));
 router.get('/client-payments', handle(async (req, res) => send(res, (await list(ClientOrder)).map((r) => P.clientOrder(r)))));
 router.post('/client-payments', handle(async (req, res) => {
   const body = await clientInput(req.body || {});
-  send(res, P.clientOrder(await ClientOrder.create({ ...body, ...collected([], 0), id: await freeId(ClientOrder, 'procurement_client-payments', { idPrefix: 'PPM', pad: 3 }), createdBy: req.user.name })), 201);
+  send(res, P.clientOrder(await ClientOrder.create({ ...body, ...(recordInput(req.body || {}) || collected([], 0)), id: await freeId(ClientOrder, 'procurement_client-payments', { idPrefix: 'PPM', pad: 3 }), createdBy: req.user.name })), 201);
 }));
 router.patch('/client-payments/:id', handle(async (req, res) => {
   const r = await need(ClientOrder, req.params.id, 'id', 'Client order'), body = await clientInput({ ...plain(r), ...req.body }, r);
-  send(res, P.clientOrder(await save(ClientOrder, r, { ...body, ...(receiptsOf(r).length ? collected(receiptsOf(r), body.totalOrderValue) : {}) })));
+  send(res, P.clientOrder(await save(ClientOrder, r, { ...body, ...(recordInput(req.body || {}, receiptsOf(r)) || (receiptsOf(r).length ? collected(receiptsOf(r), body.totalOrderValue) : {})) })));
 }));
 router.post('/client-payments/:id/receipts', handle(async (req, res) => {
   const r = await need(ClientOrder, req.params.id, 'id', 'Client order'), had = receiptsOf(r), body = ledger(req.body || {});

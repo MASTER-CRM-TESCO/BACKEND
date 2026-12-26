@@ -7,7 +7,7 @@ const { notify } = require('./notify');
 const { ymd } = require('./dates');
 
 const STATUS = ['New', 'Assigned', 'In Progress', 'Waiting Review', 'Revision', 'Rejected', 'Approved', 'Completed'];
-const PRIORITY = ['Low', 'Medium', 'High', 'Urgent'];
+const PRIORITY = ['Urgent', 'High', 'Medium', 'Normal', 'Low'];
 const RULES = { projectName: ['required'], clientName: [], priority: [PRIORITY], dueDate: ['date'] };
 const LABELS = { clientName: 'Customer Name' };
 const FROM = { design: 'the Design team', execution: 'Execution', procurement: 'Procurement', sales: 'Sales' };

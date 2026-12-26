@@ -49,7 +49,7 @@ const ORDER = { leadId: 'LD-1001', client: 'New Co', type: 'PEB', value: 900000,
   ok('Create order persists with lead time and amounts', await P('/api/sales/orders', ORDER).then(r => r.status === 201 && r.body.data.leadTime === '31 days' && r.body.data.paymentTerms[0].value === 360000));
   ok('Second order for the same lead is refused', await P('/api/sales/orders', ORDER).then(r => r.status === 409));
   ok('Create payment persists', await P('/api/sales/payments', { customer: 'New Co', orderValue: 900000, amountCollected: 300000, method: 'UPI' }).then(r => r.status === 201 && r.body.data.amountCollected === 300000));
-  ok('Create appointment persists', await P('/api/sales/appointments', { customer: 'New Co', manager: 'Saravanan', date: '2026-12-30', status: 'Waiting', type: 'Meeting' }).then(r => r.status === 201));
+  ok('Create appointment persists', await P('/api/sales/appointments', { customer: 'New Co', manager: 'Saravanan', phone: '9876543210', location: 'Hosur', date: '2026-12-30', status: 'Waiting', type: 'Meeting' }).then(r => r.status === 201));
 
   // ---- INLINE STATUS EDIT (PATCH) ----
   const ls = await request(app).patch('/api/sales/leads/LD-1001').set(A).send({ status: 'HOT' });

@@ -150,7 +150,7 @@ router.get('/payslips', handle(async (req, res) => {
 }));
 router.post('/payslips/request', handle(async (req, res) => {
   const m = A.monthOf(req.body || {});
-  if (m.from > ymd()) throw new HttpError(400, 'This month has not started yet.');
+  if (m.to >= ymd()) throw new HttpError(400, "This month isn't over yet. Payslips can only be requested after the calendar month ends.");
   const old = list(await req.erm(`/payslip/history?year=${m.year}`)).find((s) => s.month === m.month);
   if (old) throw new HttpError(409, old.status === 'processed' ? 'Payslip already available.' : `You have already requested the payslip for ${m.label}.`);
   ok(res, slipView((await req.erm('/payslip/request', 'POST', { month: m.month, year: m.year })).payslip), 201);
@@ -198,15 +198,21 @@ router.use('/team', (req, res, next) => handle(async () => {
   if (!(await req.erm('/manager/me')).isManager) throw new HttpError(403, 'Manager access only.');
   next();
 })(req, res));
+// Whose team a manager looks at: only the direct reports, the team of a manager under them, or
+// everyone under them. The original refuses managers outside the caller's own line.
+const OID = /^[a-f0-9]{24}$/i;
+const scopeOf = (v) => (OID.test(v || '') ? `managerId=${v}` : v === 'direct' ? 'scope=direct' : '');
+const scoped = (req, path) => { const s = scopeOf(String(req.query.scope || '')); return req.erm(`/manager/${path}${s ? `${path.includes('?') ? '&' : '?'}${s}` : ''}`); };
+router.get('/team/managers', handle(async (req, res) => ok(res, list((await req.erm('/manager/hierarchy')).managers).map((m) => ({ _id: m._id, name: m.name, teamCount: m.teamCount || 0 })))));
 router.get('/team', handle(async (req, res) => {
-  const [all, direct, day] = await Promise.all([req.erm('/manager/team'), req.erm('/manager/team?scope=direct'), req.erm('/manager/attendance')]);
+  const [all, direct, day] = await Promise.all([scoped(req, 'team'), req.erm('/manager/team?scope=direct'), req.erm('/manager/attendance')]);
   const first = new Set(list(direct.team).map((u) => String(u._id))), at = new Map(list(day).map((r) => [String((r.user && r.user._id) || r.user), r]));
   ok(res, list(all.team).map((u) => { const r = at.get(String(u._id)) || {}; return { ...pick(u, ['_id', 'employeeId', 'name', 'designation', 'department', 'phone', 'email', 'status']), inactive: u.active === false, level: first.has(String(u._id)) ? 1 : 2, checkIn: r.checkIn || null, checkOut: r.checkOut || null }; }));
 }));
 const KINDS = { leaves: leaveView, allowances: claimView, 'attendance-requests': requestView };
 for (const [kind, view] of Object.entries(KINDS)) {
   const team = async (req) => list(await req.erm(`/manager/${kind}`)).map(view);
-  router.get(`/team/${kind}`, handle(async (req, res) => ok(res, await team(req))));
+  router.get(`/team/${kind}`, handle(async (req, res) => ok(res, list(await scoped(req, kind)).map(view))));
   router.post(`/team/${kind}/:id/decision`, handle(async (req, res) => {
     const b = req.body || {}, comment = text(b.comment), key = id(req);
     if (!['Approved', 'Rejected'].includes(b.decision)) throw new HttpError(400, 'Choose Approved or Rejected.');
@@ -225,22 +231,25 @@ for (const [kind, view] of Object.entries(KINDS)) {
 }
 router.get('/team/summary', handle(async (req, res) => {
   const m = A.monthOf(req.query);
-  ok(res, list(await req.erm(`/manager/attendance-summary?month=${m.month}&year=${m.year}`)).map((r) => ({ ...r, workedHours: r.totalWorkedHours || 0 })));
+  ok(res, list(await scoped(req, `attendance-summary?month=${m.month}&year=${m.year}`)).map((r) => ({ ...r, workedHours: r.totalWorkedHours || 0 })));
 }));
-const WHERE = { active: ['active', 'Checked in'], office: ['active', 'Office'], travelling: ['active', 'Travelling'], idle: ['idle', 'Location off'] };
+const WHERE = { active: ['active', 'Active'], office: ['active', 'At office'], travelling: ['active', 'Travelling'], idle: ['idle', 'Location off'] };
 router.get('/team/live', handle(async (req, res) => {
-  const people = list(await req.erm('/manager/live-locations')).map((p) => {
+  const people = list(await scoped(req, 'live-locations')).map((p) => {
     const [state, where] = WHERE[p.status] || ['offline', p.checkOut ? 'Checked out' : p.checkIn ? 'Last known location' : 'Not checked in'], on = p.lat != null && !!p.checkIn;
-    return { employeeId: p.employeeId, name: p.name, state, place: p.status === 'active' && on && A.inOffice(p) ? 'Office' : where, lat: on ? p.lat : null, lng: on ? p.lng : null, at: p.lastSeen || null, checkIn: p.checkIn, checkOut: p.checkOut };
+    return { employeeId: p.employeeId, name: p.name, state, designation: p.designation || '', place: p.status === 'active' && on && A.inOffice(p) ? 'At office' : where, lat: on ? p.lat : null, lng: on ? p.lng : null, route: on && Array.isArray(p.route) ? p.route.filter((x) => x && x.lat != null && x.lng != null).map((x) => ({ lat: x.lat, lng: x.lng })) : [], at: p.lastSeen || null, checkIn: p.checkIn, checkOut: p.checkOut };
   });
   ok(res, { office: A.OFFICE, people });
 }));
 const teamPost = (a) => ({ _id: a._id, title: a.title, description: a.body, category: cap(a.category), publishDate: a.createdAt, audience: (a.audienceUserIds || []).length });
-router.get('/team/announcements', handle(async (req, res) => ok(res, list(await req.erm('/manager/announcements')).map(teamPost))));
+router.get('/team/announcements', handle(async (req, res) => ok(res, list(await scoped(req, 'announcements')).map(teamPost))));
 router.post('/team/announcements', handle(async (req, res) => {
   const b = req.body || {};
-  need(b, { title: ['required'], description: ['required'], category: [['Holiday', 'Policy', 'Event', 'General']], audience: [['direct', 'all']] }, { description: 'Message' });
-  ok(res, teamPost((await req.erm(`/manager/announcements${b.audience === 'all' ? '' : '?scope=direct'}`, 'POST', { title: text(b.title, 200), body: text(b.description, 5000), category: String(b.category || 'General').toLowerCase() })).announcement), 201);
+  need(b, { title: ['required'], description: ['required'], category: [['Holiday', 'Policy', 'Event', 'General']] }, { description: 'Message' });
+  if (b.audience && !['direct', 'all'].includes(b.audience) && !OID.test(b.audience)) throw new HttpError(400, 'Choose an audience.');
+  if (String(b.description).trim().length > 800) throw new HttpError(400, 'The message can have 800 characters.');
+  const to = scopeOf(b.audience || 'direct');
+  ok(res, teamPost((await req.erm(`/manager/announcements${to && `?${to}`}`, 'POST', { title: text(b.title, 200), body: text(b.description, 800), category: String(b.category || 'General').toLowerCase() })).announcement), 201);
 }));
 router.delete('/team/announcements/:id', handle(async (req, res) => { await req.erm(`/manager/announcements/${id(req)}`, 'DELETE'); res.json({ success: true }); }));
 
