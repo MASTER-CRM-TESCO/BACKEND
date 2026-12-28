@@ -1,8 +1,10 @@
 const Notification = require('../models/master/Notification');
 const { formerNames } = require('../config/modules');
+const { link } = require('../portals/core');
 
 // Record a notification in the background. A failure must never undo the action it describes.
 function notify(moduleId, n) {
+  if (link()) return Promise.resolve(); // a connected module: the original portal tells its people itself
   return Promise.resolve(Notification.create({ module: moduleId, ...n }))
     .catch((e) => { if (e.code !== 11000) console.error('[notify]', e.message); });
 }

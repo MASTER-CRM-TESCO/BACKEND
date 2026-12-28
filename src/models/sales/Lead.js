@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 const HistorySchema = new mongoose.Schema({ timestamp: String, message: String, remark: String, by: String }, { _id: false });
 const LeadSchema = new mongoose.Schema({
@@ -16,4 +17,4 @@ const LeadSchema = new mongoose.Schema({
   history: [HistorySchema], createdBy: String,
 }, { timestamps: true, strict: false });
 LeadSchema.index({ createdAt: -1 }); LeadSchema.index({ status: 1 }); LeadSchema.index({ manager: 1 });
-module.exports = mongoose.model('SalesLead', LeadSchema, 'sales_leads');
+module.exports = linkable('SalesLead', mongoose.model('SalesLead', LeadSchema, 'sales_leads'));

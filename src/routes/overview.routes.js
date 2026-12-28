@@ -8,6 +8,7 @@ const P = require('../lib/procurement');
 const { MODULE_IDS } = require('../config/modules');
 const { ymd } = require('../lib/dates');
 const { num, inr } = require('../lib/money');
+const { inModule } = require('../portals/core');
 const Notification = require('../models/master/Notification');
 const M = (m, n) => require(`../models/${m}/${n}`);
 
@@ -42,10 +43,11 @@ const STATS = {
   },
 };
 
-async function company() {
+// A connected module counts only while the MD is signed in to its portal.
+async function company(req) {
   const today = ymd(), year = today.slice(0, 4), month = today.slice(0, 7);
   const [orders, pipe, projects, notes] = await Promise.all([
-    M('sales', 'Order').find({}), M('sales', 'Pipeline').find({}), M('execution', 'Project').find({}),
+    inModule(req, 'sales', () => M('sales', 'Order').find({}), []), inModule(req, 'sales', () => M('sales', 'Pipeline').find({}), []), inModule(req, 'execution', () => M('execution', 'Project').find({}), []),
     Notification.find({}).sort({ createdAt: -1 }).limit(500),
   ]);
   const day = (o) => (/^\d{4}-\d{2}/.test(o.dateOfOrder || '') ? o.dateOfOrder : ymd(new Date(o.createdAt || Date.now())));
@@ -66,8 +68,8 @@ async function company() {
 
 router.get('/', handle(async (req, res) => {
   const open = Object.keys(STATS).filter((m) => req.user.canAccess(m));
-  const stats = await Promise.all(open.map((m) => STATS[m](req.user)));
-  res.json({ success: true, data: { modules: Object.fromEntries(open.map((m, i) => [m, stats[i]])), company: req.user.isSuperAdmin ? await company() : null } });
+  const stats = await Promise.all(open.map((m) => inModule(req, m, STATS[m])));
+  res.json({ success: true, data: { modules: Object.fromEntries(open.flatMap((m, i) => (stats[i] ? [[m, stats[i]]] : []))), company: req.user.isSuperAdmin ? await company(req) : null } });
 }));
 
 module.exports = router;

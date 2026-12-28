@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 // A site. Created when the Execution Head accepts a Sales handover.
 const S = new mongoose.Schema({
@@ -16,4 +17,4 @@ const S = new mongoose.Schema({
   assignmentHistory: { type: [Mixed], default: [] },        // { name, by, at }
   workSchedule: Mixed, createdBy: String,
 }, { timestamps: true });
-module.exports = mongoose.model('ExecProject', S, 'exec_projects');
+module.exports = linkable('ExecProject', mongoose.model('ExecProject', S, 'exec_projects'));

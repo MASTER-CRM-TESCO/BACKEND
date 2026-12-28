@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 const S = new mongoose.Schema({
   id: { type: String, required: true, unique: true },       // DR-1001
@@ -11,4 +12,4 @@ const S = new mongoose.Schema({
   photos: { type: [Mixed], default: [] },
 }, { timestamps: true });
 S.index({ projectId: 1, date: -1 });
-module.exports = mongoose.model('ExecDailyReport', S, 'exec_daily_reports');
+module.exports = linkable('ExecDailyReport', mongoose.model('ExecDailyReport', S, 'exec_daily_reports'));

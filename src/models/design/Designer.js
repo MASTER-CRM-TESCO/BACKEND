@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 
 // The design team roster. Workload is worked out from the requests, not stored here.
 const S = new mongoose.Schema({
@@ -8,4 +9,4 @@ const S = new mongoose.Schema({
   status: { type: String, default: 'Active' }, createdBy: String,
 }, { timestamps: true });
 
-module.exports = mongoose.model('Designer', S, 'master_design_designers');
+module.exports = linkable('Designer', mongoose.model('Designer', S, 'master_design_designers'));

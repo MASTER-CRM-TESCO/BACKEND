@@ -1,5 +1,5 @@
 const { nextId } = require('../models/sales/Counter');
-const { check } = require('./validate');
+const { check, words } = require('./validate');
 
 const OID = /^[a-f0-9]{24}$/i;
 const SERVER_FIELDS = new Set(['_id', '__v', 'createdAt', 'updatedAt', 'createdBy']);
@@ -47,12 +47,32 @@ function pickFields(Model, body, extra = []) {
 // The next free id for a collection. Skips numbers already taken by seeded or imported records.
 async function freeId(Model, key, { idPrefix: p, idStart = 0, idField = 'id', pad = 0, taken, body }) {
   const idPrefix = typeof p === 'function' ? p(body) : p;
+  if (Model.nextId) return Model.nextId(idPrefix, pad); // an original portal numbers its own records
   for (let i = 0; i < 2000; i++) {
     const [, n] = /-(\d+)$/.exec(await nextId(key, idPrefix, idStart));
     const id = `${idPrefix}-${n.padStart(pad, '0')}`;
     if (!(await Model.findOne({ [idField]: id })) && !(taken && (await taken(id)))) return id;
   }
   throw new Error('Could not allocate an id');
+}
+
+// People edit the same record in Master CRM and in the original portals. `_was` holds the values a
+// form was opened with: a field the person did not touch is left out, so it cannot undo a newer
+// change, and a field that someone else has changed meanwhile is reported instead of overwritten.
+// A form shows numbers as text and nothing for 0, so those count as the same.
+const none = (v) => v === undefined || v === null || v === '' || v === 0 || v === '0' || v === false;
+const flat = (v) => (Array.isArray(v) ? v.map(flat) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().filter((k) => k !== 'path' && k !== '_id' && !none(v[k])).map((k) => [k, flat(v[k])])) : none(v) ? '' : String(v));
+const same = (a, b) => JSON.stringify(flat(JSON.parse(JSON.stringify(a ?? '')))) === JSON.stringify(flat(JSON.parse(JSON.stringify(b ?? ''))));
+function settle(body, was, now, labels = {}) {
+  if (!was || typeof was !== 'object') return body;
+  const out = { ...body }, taken = [];
+  for (const k of Object.keys(out)) {
+    if (!(k in was)) continue;
+    if (same(out[k], was[k])) delete out[k];
+    else if (!same(now[k], was[k]) && !same(now[k], out[k])) taken.push(labels[k] || words(k));
+  }
+  if (taken.length) throw Object.assign(new HttpError(409, `${taken.join(', ')} ${taken.length > 1 ? 'were' : 'was'} changed by someone else while you were editing. Close the form, look at the new value and try again.`), { code: 'CHANGED' });
+  return out;
 }
 
 /**
@@ -70,6 +90,8 @@ async function freeId(Model, key, { idPrefix: p, idStart = 0, idField = 'id', pa
  *   view(doc, req)                   what this user is shown of a record
  *   before / after                   { create, update, remove } hooks
  */
+// A hook may answer { warning } when the record is saved but something that follows is not.
+const notes = (r) => (r && r.warning ? { warning: r.warning } : {});
 function crud(router, path, Model, opts = {}) {
   const { idField = 'id', idPrefix, idStart, pad, taken, counterKey = path, rules, labels, ownId, locked = [], guarded = {}, can = {}, before = {}, after = {} } = opts;
   const scope = opts.scope || (() => ({}));
@@ -115,22 +137,22 @@ function crud(router, path, Model, opts = {}) {
       if (idPrefix && !own) body[idField] = await freeId(Model, counterKey, { idPrefix, idStart, idField, pad, taken, body });
       try { doc = await Model.create(body); } catch (e) { if (!(idPrefix && !own && e.code === 11000 && i < 5)) throw e; }
     }
-    if (after.create) await after.create(doc, req);
-    res.status(201).json({ success: true, data: view(doc, req) });
+    const more = after.create && await after.create(doc, req);
+    res.status(201).json({ success: true, data: view(doc, req), ...notes(more) });
   }));
 
   router.patch(`/${path}/:id`, handle(async (req, res) => {
     const prev = await find(req);
     allow('update', req, prev);
-    const body = input(req);
+    const body = settle(input(req), req.body && req.body._was, prev, labels);
     hide.forEach((k) => delete body[k]);
     if (before.update) await before.update(body, prev, req);
     const err = check(body, rules, { labels, partial: true });
     if (err) throw new HttpError(400, err);
     const old = prev.toObject ? prev.toObject() : { ...prev };
     const doc = await Model.findOneAndUpdate({ _id: prev._id }, body, { new: true, runValidators: true });
-    if (after.update) await after.update(doc, old, req);
-    res.json({ success: true, data: view(doc, req) });
+    const more = after.update && await after.update(doc, old, req);
+    res.json({ success: true, data: view(doc, req), ...notes(more) });
   }));
 
   router.delete(`/${path}/:id`, handle(async (req, res) => {
@@ -143,4 +165,4 @@ function crud(router, path, Model, opts = {}) {
   }));
 }
 
-module.exports = { crud, handle, fail, byId, freeId, pickFields, HttpError };
+module.exports = { crud, handle, fail, byId, freeId, pickFields, settle, same, HttpError };

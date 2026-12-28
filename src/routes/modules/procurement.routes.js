@@ -11,7 +11,7 @@ const Material = require('../../models/execution/MaterialRequest');
 const Handover = require('../../models/execution/Handover');
 const DesignRequest = require('../../models/design/DesignRequest');
 const Submittal = require('../../models/design/Submittal');
-const { crud, handle, byId, freeId, pickFields, HttpError } = require('../../lib/crud');
+const { crud, handle, byId, freeId, pickFields, settle, same: equal, HttpError } = require('../../lib/crud');
 const { check } = require('../../lib/validate');
 const { notify } = require('../../lib/notify');
 const { num, inr } = require('../../lib/money');
@@ -48,7 +48,8 @@ const orderView = (req, g) => (isAdmin(req.user) ? g : P.withoutPayments(g));
 const nextPo = (groups) => `PO-${String(Math.max(0, ...groups.map((g) => parseInt((/(\d+)\D*$/.exec(g.po) || [])[1], 10) || 0)) + 1).padStart(3, '0')}`;
 const HEADER = ['poDate', 'vid', 'vendorName', 'loading', 'transport', 'transportGst', 'chargesGstPct', 'taxType', 'paymentMethod', 'terms', 'notes', 'deliveryDate', 'deliveryAddress', 'client', 'fabAddress', 'fabMobile', 'siteEngineer', 'siteMobile', 'siteAddress'];
 const LINE = ['material', 'description', 'spec', 'hsn', 'make', 'expDate', 'dueDate'];
-const lineId = () => `L${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+// In the order of the form, because the lines of an order are also listed by id.
+const lineId = (i = 0) => `L${Date.now().toString(36)}${String(i).padStart(3, '0')}${Math.random().toString(36).slice(2, 7)}`;
 
 // Checks an order form and returns its lines. `old` is the saved order when editing.
 async function orderLines(b, old, admin) {
@@ -85,13 +86,14 @@ async function orderLines(b, old, admin) {
     const dates = admin || !prev ? {} : { dueDate: prev.dueDate }; // a Purchase Manager is not shown payment dates
     const paid = admin && it.paid !== undefined ? num(it.paid) : prev ? num(prev.paid) : 0;
     if (paid < 0) throw new HttpError(400, `${n}: amounts cannot be negative.`);
-    return { ...h, paid, projects, project, sort: i, ...Object.fromEntries(LINE.map((k) => [k, text(it[k])])), ...dates, id: prev ? prev.id : lineId(), unit: text(it.unit) || 'Nos', qty, rate, received, gstPct: fab ? 0 : num(it.gstPct), weight: num(it.weight) };
+    return { ...h, paid, projects, project, sort: i, ...Object.fromEntries(LINE.map((k) => [k, text(it[k])])), ...dates, id: prev ? prev.id : lineId(i), unit: text(it.unit) || 'Nos', qty, rate, received, gstPct: fab ? 0 : num(it.gstPct), weight: num(it.weight) };
   });
 }
 
 // The amount paid is the sum of the vendor payments, kept on the order's first line. Until
 // there is a payment, it is the amount typed on the order itself.
 async function syncPaid(po) {
+  if (Order.remote) return; // the original portal does this with every payment
   const lines = (await Order.find({ po })).sort((a, b) => num(a.sort) - num(b.sort)), paid = (await Payment.find({ po })).reduce((s, p) => s + num(p.amount), 0);
   for (const [i, l] of lines.entries()) { const v = i ? 0 : paid; if (num(l.paid) !== v) await save(Order, l, { paid: v }); }
 }
@@ -106,20 +108,74 @@ router.post('/orders', handle(async (req, res) => {
   const mr = b.mrRef ? await need(Material, String(b.mrRef), 'ref', 'Material request') : null;
   if (mr && (mr.status !== 'Approved' || mr.poRef)) throw new HttpError(400, mr.poRef ? `${mr.ref} already has purchase order ${mr.poRef}.` : 'Approve the material request before creating its purchase order.');
   const lines = await orderLines(b, null, isAdmin(req.user));
-  const extra = { po, poType: b.poType === 'fabricator' ? 'fabricator' : '', invoice: b.invoice && b.invoice.id ? b.invoice : null, attachments: refs(b.attachments), mrRef: mr ? mr.ref : '', createdBy: req.user.name };
-  for (const l of lines) await Order.create({ ...l, ...extra });
+  const extra = { po, poType: b.poType === 'fabricator' ? 'fabricator' : '', mrRef: mr ? mr.ref : '', createdBy: req.user.name };
+  const files = { invoice: b.invoice && b.invoice.id ? b.invoice : null, attachments: refs(b.attachments) };
+  let warning;
+  if (Order.remote) {
+    await Order.checkFiles(files);
+    await Order.saveLines(po, { create: lines.map((l) => ({ ...l, ...extra })) });
+    try { await Order.saveFiles(po, files); } catch (e) { warning = `${po} was created, but its files were not stored: ${e.message}`; }
+  } else for (const l of lines) await Order.create({ ...l, ...extra, ...files });
   if (mr) {
-    await save(Material, mr, { status: 'PO Created', poRef: po, statusLog: logged(mr, 'PO Created', req, `Purchase order ${po} created`) });
-    tellRequester(mr, 'Purchase order created', `${mr.material}: ${po} has been raised.`);
+    try {
+      await save(Material, mr, { status: 'PO Created', poRef: po, statusLog: logged(mr, 'PO Created', req, `Purchase order ${po} created`) });
+      tellRequester(mr, 'Purchase order created', `${mr.material}: ${po} has been raised.`);
+    } catch (e) { if (!Order.remote) throw e; warning = `${po} was created, but ${mr.ref} could not be marked: ${e.message}`; }
   }
-  send(res, orderView(req, await oneOrder(po)), 201);
+  res.status(201).json({ success: true, data: orderView(req, await oneOrder(po)), ...(warning ? { warning } : {}) });
 }));
 
+// What the person changed on the order form, against the order as it is now. Lines are compared one
+// by one, so a delivery booked in the original portal meanwhile is not undone by this form.
+function settleOrder(body, old) {
+  const was = body._was;
+  if (!was || typeof was !== 'object') return body;
+  const { items, attachments, ...head } = body, out = settle(head, was, old, { vid: 'Vendor' });
+  delete out._was;
+  if (Array.isArray(attachments)) out.attachments = attachments; // compared file by file
+  if (!Array.isArray(items) || !Array.isArray(was.items)) return items === undefined ? out : { ...out, items };
+  const by = (list) => new Map(list.filter((i) => i.id).map((i) => [i.id, i])), then = by(was.items), now = by(old.items), mine = by(items), taken = [];
+  const next = items.filter((i) => !i.id || now.has(i.id) || !then.has(i.id)).map((i) => {
+    const a = then.get(i.id), c = now.get(i.id);
+    if (!a || !c) return i;
+    const line = { ...c };
+    for (const k of Object.keys(i)) {
+      if (equal(i[k], a[k])) continue;
+      if (!equal(c[k], a[k]) && !equal(c[k], i[k])) taken.push(`${c.material || 'Item'}: ${k === 'received' ? 'received quantity' : k}`);
+      line[k] = i[k];
+    }
+    return line;
+  });
+  // A line that was changed here but deleted there, or the other way round.
+  for (const [id, a] of then) if (!now.has(id) && mine.has(id) && !equal(mine.get(id), a)) taken.push(a.material || 'Item');
+  if (taken.length) throw Object.assign(new HttpError(409, `${taken.join(', ')} changed meanwhile. Close the form, look at the new values and try again.`), { code: 'CHANGED' });
+  for (const [id, c] of now) if (!then.has(id) && !mine.has(id)) next.push(c); // added there meanwhile
+  return { ...out, items: next };
+}
+
 router.patch('/orders/:po', handle(async (req, res) => {
-  const old = await oneOrder(req.params.po), b = req.body || {}, files = {};
+  const old = await oneOrder(req.params.po), b = settleOrder(req.body || {}, old), had = (req.body || {})._was || {}, files = {};
   if ('invoice' in b) files.invoice = b.invoice && b.invoice.id ? b.invoice : null;
   if ('attachments' in b) files.attachments = refs(b.attachments);
   const saved = await Order.find({ po: old.po });
+  if (Order.remote) {
+    const before = { attachments: had.attachments || old.attachments, invoice: old.invoice };
+    await Order.checkFiles(files, before);
+    if (Object.keys(b).some((k) => !['invoice', 'attachments'].includes(k))) {
+      const lines = await orderLines(b, old, isAdmin(req.user)), create = [], change = [];
+      for (const l of lines) {
+        const doc = saved.find((s) => s.id === l.id);
+        if (!doc) { create.push({ ...l, poType: old.poType, mrRef: old.mrRef || '', createdBy: old.createdBy || req.user.name }); continue; }
+        const diff = Object.fromEntries(Object.entries(l).filter(([k, v]) => k !== 'sort' && !equal(doc[k], v)));
+        if (Object.keys(diff).length) change.push({ ...diff, id: l.id });
+      }
+      // The amount paid belongs to the payment entries once there are any.
+      if (await Payment.countDocuments({ po: old.po })) for (const l of [...create, ...change]) delete l.paid;
+      await Order.saveLines(saved[0].portalPo, { create, change: change.filter((l) => Object.keys(l).length > 1), remove: saved.filter((s) => !lines.some((l) => l.id === s.id)).map((s) => s.id) });
+    }
+    await Order.saveFiles(old.po, files, before);
+    return send(res, orderView(req, await oneOrder(old.po)));
+  }
   if (Object.keys(b).some((k) => !['invoice', 'attachments'].includes(k))) {
     const lines = await orderLines(b, old, isAdmin(req.user)), first = plain(saved[0]);
     const keep = { po: old.po, poType: old.poType, invoice: first.invoice || null, attachments: first.attachments || [], mrRef: first.mrRef || '', createdBy: first.createdBy, ...files };
@@ -144,7 +200,7 @@ router.post('/orders/:po/paid', handle(async (req, res) => {
 router.delete('/orders/:po', handle(async (req, res) => {
   const g = await oneOrder(req.params.po);
   if (await Payment.countDocuments({ po: g.po }) || g.paid > 0) throw new HttpError(409, 'This PO has recorded payments and cannot be deleted. Delete its payments first.');
-  await Order.deleteMany({ po: g.po });
+  if (Order.remote) await Order.removeOrder(g.po); else await Order.deleteMany({ po: g.po });
   res.json({ success: true });
 }));
 
@@ -205,7 +261,8 @@ async function freeName(name, except) {
 // Records point at a project by its name, so a new name has to follow into them.
 async function renameProject(from, to) {
   const lines = await Order.find({ $or: [{ project: from }, { projects: from }] });
-  for (const l of lines) await save(Order, l, { project: l.project === from ? to : l.project, projects: (l.projects || []).map((p) => (p === from ? to : p)) });
+  if (Order.remote && lines.length) await Order.relink(from, to);
+  else for (const l of lines) await save(Order, l, { project: l.project === from ? to : l.project, projects: (l.projects || []).map((p) => (p === from ? to : p)) });
   for (const [Model, field] of [[Payment, 'project'], [ClientOrder, 'project'], [ClientOrder, 'customerName'], [Challan, 'project']]) await Model.updateMany({ [field]: from }, { [field]: to });
   return new Set(lines.map((l) => l.po)).size;
 }
@@ -284,7 +341,8 @@ router.post('/projects/:id/attach-po', handle(async (req, res) => {
     return res.status(201).json({ success: true, message: `${po} created` });
   }
   if (!lines.some((l) => [l.project, ...(l.projects || [])].some((n) => same(n, p.name)))) throw new HttpError(409, `belongs to ${lines[0].project || 'another project'}`);
-  if (files.length) for (const l of lines) await save(Order, l, { attachments: [...(l.attachments || []), ...files] });
+  if (files.length && Order.remote) { await Order.checkFiles({ attachments: files }); await Order.saveFiles(po, { attachments: [...(lines[0].attachments || []), ...files] }, { attachments: lines[0].attachments }); }
+  else if (files.length) for (const l of lines) await save(Order, l, { attachments: [...(l.attachments || []), ...files] });
   res.json({ success: true, message: files.length ? `document added to ${po}` : `${po} is already linked` });
 }));
 
@@ -355,7 +413,7 @@ router.post('/vendor-payments', handle(async (req, res) => {
   send(res, p, 201);
 }));
 router.patch('/vendor-payments/:id', handle(async (req, res) => {
-  const p = await need(Payment, req.params.id, 'id', 'Payment'), body = await vendorPayment({ ...plain(p), ...req.body, po: p.po }, p);
+  const p = await need(Payment, req.params.id, 'id', 'Payment'), body = await vendorPayment({ ...plain(p), ...settle(req.body || {}, (req.body || {})._was, p), po: p.po }, p);
   const doc = await save(Payment, p, { ...body, events: [...(p.events || []), { action: 'changed', by: req.user.name, at: new Date(), from: `${inr(p.amount)} on ${p.date}` }] });
   await syncPaid(p.po);
   send(res, doc);
@@ -397,7 +455,7 @@ router.post('/client-payments', handle(async (req, res) => {
   send(res, P.clientOrder(await ClientOrder.create({ ...body, ...(recordInput(req.body || {}) || collected([], 0)), id: await freeId(ClientOrder, 'procurement_client-payments', { idPrefix: 'PPM', pad: 3 }), createdBy: req.user.name })), 201);
 }));
 router.patch('/client-payments/:id', handle(async (req, res) => {
-  const r = await need(ClientOrder, req.params.id, 'id', 'Client order'), body = await clientInput({ ...plain(r), ...req.body }, r);
+  const r = await need(ClientOrder, req.params.id, 'id', 'Client order'), body = await clientInput({ ...plain(r), ...settle(req.body || {}, (req.body || {})._was, r) }, r);
   send(res, P.clientOrder(await save(ClientOrder, r, { ...body, ...(recordInput(req.body || {}, receiptsOf(r)) || (receiptsOf(r).length ? collected(receiptsOf(r), body.totalOrderValue) : {})) })));
 }));
 router.post('/client-payments/:id/receipts', handle(async (req, res) => {

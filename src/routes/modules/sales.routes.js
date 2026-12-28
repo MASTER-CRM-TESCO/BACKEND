@@ -12,6 +12,7 @@ const { check, blank } = require('../../lib/validate');
 const { only } = require('../../lib/access');
 const Handover = require('../../models/execution/Handover');
 const { sendHandover } = require('../../lib/execution');
+const { sendOrder } = require('../../portals/sales');
 const { notify } = require('../../lib/notify');
 const { num, inr } = require('../../lib/money');
 const { ymd, hm, stamp, daysBetween } = require('../../lib/dates');
@@ -304,7 +305,8 @@ crud(router, 'quotations', Quotation, {
       tell(q.manager, 'quotation', q.file ? 'Quotation Uploaded' : 'Quotation Requested', `${q.client} (${q.id}), ${inr(q.amount)}.`, '/sales/quotations');
     },
     async update(q, old, req) {
-      if (q.file && (!old.file || old.file.id !== q.file.id)) {
+      const sent = (req.body || {}).file;
+      if (q.file && (Order.remote ? sent && sent.id !== (old.file || {}).id : !old.file || old.file.id !== q.file.id)) {
         await onLead(q.leadId, req, `Quotation ${q.id} uploaded (${q.file.name})`);
         tell(q.manager, 'quotation', 'Quotation Uploaded', `${q.client} (${q.id}) is ready for approval.`, '/sales/quotations');
       }
@@ -335,6 +337,13 @@ router.post('/approvals/:id', headOnly, handle(async (req, res) => {
 }));
 
 // ---- Order confirmation (handover form) ----
+// Execution and Procurement get the order. While Sales is connected this goes through the Sales
+// Portal, and the order is kept even when that is not possible; the person is then told.
+async function passOn(o, req) {
+  if (!Order.remote) { await sendHandover(o, req.user.name); return null; }
+  const warning = await sendOrder(o);
+  return warning ? { warning } : null;
+}
 function settleOrder(o) {
   if (o.startDate && o.completionDate) {
     const days = daysBetween(o.startDate, o.completionDate);
@@ -370,9 +379,9 @@ crud(router, 'orders', Order, {
     async create(o, req) {
       await onLead(o.leadId, req, `Order ${o.id} confirmed for ${inr(o.value)}`, 'PAYMENT COLLECTION');
       tell(o.manager || o.salesperson, 'project', 'Order Confirmed', `${o.client} (${o.leadId}), ${inr(o.value)}.`, '/sales/order-confirmation');
-      await sendHandover(o, req.user.name);
+      return passOn(o, req);
     },
-    update: (o, old, req) => sendHandover(o, req.user.name),
+    update: (o, old, req) => passOn(o, req),
   },
 });
 

@@ -10,7 +10,7 @@ const DesignRequest = require('../../models/design/DesignRequest');
 const Submittal = require('../../models/design/Submittal');
 const User = require('../../models/User');
 const Notification = require('../../models/master/Notification');
-const { crud, handle, byId, freeId, pickFields, HttpError } = require('../../lib/crud');
+const { crud, handle, byId, freeId, pickFields, settle, HttpError } = require('../../lib/crud');
 const { check } = require('../../lib/validate');
 const { holds, only } = require('../../lib/access');
 const { notify } = require('../../lib/notify');
@@ -36,6 +36,7 @@ const send = (res, data, code = 200) => res.status(code).json({ success: true, d
 const plain = (d) => (d.toObject ? d.toObject() : { ...d });
 
 async function assertMember(name) {
+  if (Project.remote) return void (await Project.assertMember(name));
   if (!(await User.findOne({ name, isActive: true, access: { $elemMatch: { module: 'execution', role: 'Execution Team' } } }))) throw new HttpError(400, 'Choose an active Execution Team member.');
 }
 
@@ -45,7 +46,10 @@ router.get('/health', (req, res) => res.json({ success: true, module: 'execution
 // ---- Projects & sites ----
 const RULES = { projectName: ['required'], priority: [X.PRIORITY], status: [X.STATUS], startDate: ['date'], dueDate: ['date'], projectValue: ['amount'] };
 async function withActivity(projects) {
-  const today = ymd(), reports = await DailyReport.find({});
+  const today = ymd();
+  // The original portal counts the updates of every site itself.
+  if (Project.remote) return projects.map((p) => ({ ...p, overdue: X.isDelayed(p, today) && p.status !== 'Delayed' }));
+  const reports = await DailyReport.find({});
   return projects.map((p) => {
     const mine = reports.filter((r) => r.projectId === p.id), days = mine.map((r) => r.date || '').sort();
     return { ...plain(p), updateCount: mine.length, lastUpdate: days[days.length - 1] || '', updatedToday: days.includes(today), overdue: X.isDelayed(p, today) && p.status !== 'Delayed' };
@@ -57,7 +61,7 @@ router.get('/projects', handle(async (req, res) => {
 router.get('/projects/:id', handle(async (req, res) => {
   const p = await site(req);
   const [[project], reports, handover] = await Promise.all([
-    withActivity([p]), DailyReport.find({ projectId: p.id }).sort({ createdAt: -1 }), p.handoverRef ? Handover.findOne({ ref: p.handoverRef }) : null,
+    withActivity([p]), Project.remote ? p.reports : DailyReport.find({ projectId: p.id }).sort({ createdAt: -1 }), p.handoverRef ? Handover.findOne({ ref: p.handoverRef }) : null,
   ]);
   if (teamOnly(req)) project.assignmentHistory = [];
   send(res, { project, reports, handover });
@@ -79,8 +83,10 @@ const EDITABLE = ['projectName', 'clientName', 'location', 'engineerName', 'star
 const WORDS = { projectName: 'name', clientName: 'client', location: 'location', scope: 'scope of work', instructions: 'work instructions', startDate: 'start date', dueDate: 'expected completion date', priority: 'priority' };
 router.patch('/projects/:id', handle(async (req, res) => {
   headOnly(req, 'edit a project');
-  const p = await site(req), b = {};
+  const p = await site(req);
+  let b = {};
   for (const k of EDITABLE) if (req.body && req.body[k] !== undefined) b[k] = text(req.body[k]);
+  b = settle(b, req.body && req.body._was, p, { projectName: 'Project name', dueDate: 'Expected completion', engineerName: 'Team member' });
   const err = check(b, RULES, { partial: true, labels: { projectName: 'Project name', dueDate: 'Expected completion' } });
   if (err) throw new HttpError(400, err);
   const start = b.startDate ?? p.startDate, due = b.dueDate ?? p.dueDate;
@@ -185,6 +191,7 @@ router.delete('/projects/:id/tasks/:task', handle(async (req, res) => {
 const myHandovers = async (req) => (teamOnly(req) ? { ref: { $in: (await Project.find({ engineerName: req.user.name })).map((p) => p.handoverRef).filter(Boolean) } } : {});
 // Record a step on the handover, and mostly tell the salesperson too.
 async function logHandover(ref, req, title, message, set = {}) {
+  if (Handover.remote) return null; // the original portal records these steps itself
   const h = await Handover.findOne({ ref });
   return h && save(Handover, h, { ...set, activity: [...(h.activity || []), { by: req.user.name, title, text: message, at: new Date() }] });
 }
@@ -249,13 +256,13 @@ router.post('/materials', handle(async (req, res) => {
 }));
 router.patch('/materials/:id', handle(async (req, res) => {
   const m = await need(Material, req, 'ref', await myMaterials(req), 'Request');
-  const keys = Object.keys(req.body || {});
+  const keys = Object.keys(req.body || {}).filter((k) => k !== '_was');
   // The BOQ can be added later by anyone working on that site; the rest is for the Head to edit.
   if (keys.length === 1 && keys[0] === 'boq') {
     return send(res, await save(Material, m, materialInput(req.body, true)));
   }
   headOnly(req, 'edit a request'); waiting(m);
-  return send(res, await save(Material, m, { ...materialInput(req.body, true), statusLog: logged(m, m.status, req, 'Edited by the Execution Head') }));
+  return send(res, await save(Material, m, { ...settle(materialInput(req.body, true), req.body._was, m, MATERIAL_LABELS), statusLog: logged(m, m.status, req, 'Edited by the Execution Head') }));
 }));
 router.post('/materials/:id/decision', handle(async (req, res) => {
   headOnly(req, 'approve or reject material requests');
@@ -263,7 +270,7 @@ router.post('/materials/:id/decision', handle(async (req, res) => {
   if (!['Approved', 'Rejected'].includes(b.decision)) throw new HttpError(400, 'Choose Approved or Rejected.');
   waiting(m);
   if (b.decision === 'Rejected' && !reason) throw new HttpError(400, 'Give a reason for rejecting.');
-  const yes = b.decision === 'Approved', edits = yes ? materialInput(b, true) : {}, status = yes ? 'Pending Approval' : 'Rejected';
+  const yes = b.decision === 'Approved', edits = yes ? settle(materialInput(b, true), b._was, m, MATERIAL_LABELS) : {}, status = yes ? 'Pending Approval' : 'Rejected';
   const doc = await save(Material, m, { ...edits, status, forwarded: yes, rejectReason: yes ? '' : reason, statusLog: logged(m, status, req, yes ? 'Approved by the Execution Head and sent to Procurement' : `Rejected by the Execution Head: ${reason}`) });
   if (yes) toProcurement(doc);
   if (doc.requestedBy !== req.user.name) X.member(doc.requestedBy, { type: 'material', title: `Material request ${yes ? 'approved' : 'rejected'}`, message: yes ? `${doc.material}: approved and sent to Procurement.` : `${doc.material}: ${reason}`, link: X.siteLink(doc.projectId) });
@@ -351,11 +358,12 @@ router.get('/dashboard', handle(async (req, res) => {
   const today = ymd();
   const [found, handovers, reports] = await Promise.all([Project.find(mySites(req)), Handover.find(await myHandovers(req)).sort({ createdAt: -1 }), DailyReport.find(myReports(req)).sort({ createdAt: -1 })]);
   const projects = await withActivity(found), todays = reports.filter((r) => r.date === today);
+  const open = (h) => ['Submitted', 'Under Review'].includes(h.status);
   const latest = [...new Map([...reports].reverse().map((r) => [r.projectId, r])).values()];
   res.json({
     success: true, today,
     projects: { total: projects.length, completed: projects.filter((p) => p.status === 'Completed').length, inProgress: projects.filter((p) => p.status === 'Work In Progress').length, delayed: projects.filter((p) => X.isDelayed(p, today)).length },
-    handoversPending: handovers.filter((h) => h.status === 'Submitted').length, handovers: handovers.filter((h) => h.status === 'Submitted'),
+    handoversPending: handovers.filter(open).length, handovers: handovers.filter(open),
     updatesToday: todays.length, todays,
     pending: projects.filter((p) => p.status !== 'Completed' && !X.nobody(p.engineerName) && !p.updatedToday).map((p) => ({ id: p.id, projectName: p.projectName, engineerName: p.engineerName })),
     sites: projects.map((p) => ({ id: p.id, projectName: p.projectName, location: p.location, engineerName: p.engineerName, status: p.status, overdue: p.overdue, updatedToday: p.updatedToday, lastUpdate: p.lastUpdate, dueDate: p.dueDate })),

@@ -10,7 +10,9 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "seed": "node src/seed/seed.js",
-    "seed:users": "node src/seed/seedUsers.js"
+    "seed:users": "node src/seed/seedUsers.js",
+    "test": "node --test test/*.test.js",
+    "check:portals": "node src/scripts/checkPortals.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

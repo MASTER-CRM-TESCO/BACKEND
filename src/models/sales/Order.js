@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 // Order Confirmation / Project handover
 const S = new mongoose.Schema({
@@ -15,4 +16,4 @@ const S = new mongoose.Schema({
   siteEngineerVisit: Boolean, declaration: Boolean, signature: String, attachments: { type: [Mixed], default: [] },
   createdBy: String,
 }, { timestamps: true, strict: false });
-module.exports = mongoose.model('SalesOrder', S, 'sales_orders');
+module.exports = linkable('SalesOrder', mongoose.model('SalesOrder', S, 'sales_orders'));

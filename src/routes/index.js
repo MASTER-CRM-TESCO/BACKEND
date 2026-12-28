@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { protect, requireModule } = require('../middleware/auth');
 const { MODULES } = require('../config/modules');
+const { mount, signIn, connected } = require('../portals');
 
 const authRoutes = require('./auth.routes');
 const usersRoutes = require('./users.routes');
@@ -23,11 +24,12 @@ const moduleRouters = {
 router.get('/health', (req, res) => res.json({ status: 'ok', time: new Date().toISOString() }));
 
 // Public-ish: the module catalog (names/roles) for building the Master CRM home grid.
-router.get('/modules', (req, res) => res.json({ success: true, modules: MODULES }));
+router.get('/modules', (req, res) => res.json({ success: true, modules: MODULES, connected: connected() }));
 
 router.use('/auth', authRoutes);
 router.use('/users', usersRoutes);
 router.use('/team', protect, teamRoutes);
+router.get('/files/shared/:id/:key', filesRoutes.shared);
 router.use('/files', protect, filesRoutes);
 router.use('/notifications', protect, notificationsRoutes);
 router.use('/search', protect, searchRoutes);
@@ -35,9 +37,12 @@ router.use('/overview', protect, overviewRoutes);
 // Opened with its own key instead of a user login; must come before the sales module.
 router.use('/sales/leads/intake', require('./intake.routes'));
 
+// Handovers are made in the Sales Portal, which has login accounts of its own.
+router.use('/handover', protect, requireModule('sales'), signIn('handover'));
+
 // Each module router is protected (valid JWT) + gated (user has access to that module).
 for (const [id, r] of Object.entries(moduleRouters)) {
-  router.use(`/${id}`, protect, requireModule(id), r);
+  router.use(`/${id}`, protect, requireModule(id), ...mount(id), r);
 }
 
 module.exports = router;

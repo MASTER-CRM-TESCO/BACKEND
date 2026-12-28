@@ -37,6 +37,20 @@ test/                  # foundation + HTTP tests (run without a live DB)
 Each module router is mounted behind `protect` (valid JWT) + `requireModule(id)` (user has access).
 Endpoints can further restrict by role with `requireRole(id, 'Role A', 'Role B')`.
 
+## Original department portals
+Sales, Design, Procurement and Execution can work on the records of their original portals, as ERM
+and HRMS do. Set the seven addresses in `.env.example` (section "The original department portals")
+to the servers of those portals. People then sign in to each module with the login they already
+have there, and everything is read from and saved to that portal through its own API, as that
+person. Nothing is copied, no password is kept, and no database of a portal is opened.
+
+- `src/portals/<id>.js` translates between a portal's records and the module; `core.js` holds the
+  sign-in and the connection, `remoteModel.js` gives the records the interface of a model.
+- An empty address leaves that module on Master CRM's own collections, as before. Records already
+  in those collections are not shown while the module is connected, and are not changed.
+- `npm run check:portals` signs in with logins you type and compares the number of records in each
+  portal with what Master CRM shows. It only reads.
+
 ## API (foundation)
 | Method | Path | Auth | Purpose |
 |---|---|---|---|

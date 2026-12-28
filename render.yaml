@@ -27,5 +27,19 @@ services:
         sync: false                  # address of the original ERM's server (VITE_API_URL of the ERM website)
       - key: HRMS_API_URL
         sync: false                  # address of the original HRMS's server (VITE_API_URL of the HRMS website)
+      - key: DESIGN_API_URL
+        sync: false                  # address of the original Design CRM server (VITE_API_URL of its website)
+      - key: PROCUREMENT_API_URL
+        sync: false                  # address of the original Procurement Portal server (VITE_API_URL of its website)
+      - key: EXECUTION_API_URL
+        sync: false                  # address of the original Execution Portal server (VITE_API_URL of its website)
+      - key: SALES_COORDINATOR_API_URL
+        sync: false                  # address of the original Sales Coordinator CRM server (VITE_API_URL of its website)
+      - key: SALES_MANAGER_API_URL
+        sync: false                  # address of the original Sales Manager CRM server (VITE_API_URL of its website)
+      - key: SALES_HEAD_API_URL
+        sync: false                  # address of the original Sales Head CRM server (VITE_API_URL of its website)
+      - key: HANDOVER_API_URL
+        sync: false                  # address of the original Sales Portal (handovers) server (VITE_API_URL of its website)
       - key: LEAD_INTAKE_KEY
         sync: false                  # optional: key for POST /api/sales/leads/intake (website and ad forms)

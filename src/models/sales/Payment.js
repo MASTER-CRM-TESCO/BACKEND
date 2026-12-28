@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 const S = new mongoose.Schema({
   id: { type: String, required: true, unique: true },      // INV-1024
@@ -14,4 +15,4 @@ const S = new mongoose.Schema({
   notesLog: { type: [Mixed], default: [] },                // { at, by, text }
   createdBy: String,
 }, { timestamps: true, strict: false });
-module.exports = mongoose.model('SalesPayment', S, 'sales_payments');
+module.exports = linkable('SalesPayment', mongoose.model('SalesPayment', S, 'sales_payments'));

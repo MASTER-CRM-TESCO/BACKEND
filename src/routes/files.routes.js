@@ -58,9 +58,7 @@ router.post('/', handle(async (req, res) => {
   res.status(201).json({ success: true, data: { id: String(out.id), name, size, type } });
 }));
 
-// GET /api/files/:id   the bytes
-router.get('/:id', handle(async (req, res) => {
-  const f = await load(req);
+async function send(f, res) {
   const inline = INLINE.test(f.metadata.type);
   res.set({
     'Content-Type': inline ? f.metadata.type : 'application/octet-stream', 'Content-Length': f.length,
@@ -68,8 +66,20 @@ router.get('/:id', handle(async (req, res) => {
     'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
   });
   await pipeline(bucket().openDownloadStream(f._id), res);
-}));
+}
+
+// GET /api/files/:id   the bytes
+router.get('/:id', handle(async (req, res) => send(await load(req), res)));
 
 router.get('/:id/info', handle(async (req, res) => res.json({ success: true, data: ref(await load(req)) })));
 
-module.exports = router;
+// GET /api/files/shared/:id/:key   a file written into a record of an original portal
+const shared = handle(async (req, res) => {
+  const { id, key } = req.params;
+  const [f] = mongoose.isValidObjectId(id) && /^[a-f0-9]{48}$/.test(key) ? await bucket().find({ _id: new mongoose.Types.ObjectId(id), 'metadata.share': key }).toArray() : [];
+  if (!f) throw new HttpError(404, 'File not found.');
+  res.set('X-Robots-Tag', 'noindex');
+  await send(f, res);
+});
+
+module.exports = Object.assign(router, { shared });

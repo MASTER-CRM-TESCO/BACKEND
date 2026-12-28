@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const S = new mongoose.Schema({
   id: { type: String, required: true, unique: true },      // QT-5001
   leadId: String, client: String, project: String, services: String, description: String, quotationType: String, roofingType: String,
@@ -12,4 +13,4 @@ const S = new mongoose.Schema({
   fileName: { type: String, default: null }, fileData: { type: String, default: null }, // older records
   createdBy: String,
 }, { timestamps: true });
-module.exports = mongoose.model('SalesQuotation', S, 'sales_quotations');
+module.exports = linkable('SalesQuotation', mongoose.model('SalesQuotation', S, 'sales_quotations'));

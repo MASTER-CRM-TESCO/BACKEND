@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 // One record per material line. Lines of an order share the PO number and carry the same
 // order details; totals are worked out in lib/procurement.js.
@@ -17,4 +18,4 @@ const S = new mongoose.Schema({
   invoice: Mixed, attachments: { type: [Mixed], default: [] }, mrRef: String, createdBy: String,
 }, { timestamps: true, strict: false, collection: 'procurement_orders' });
 S.index({ po: 1 });
-module.exports = mongoose.model('ProcPurchaseOrder', S);
+module.exports = linkable('ProcPurchaseOrder', mongoose.model('ProcPurchaseOrder', S));

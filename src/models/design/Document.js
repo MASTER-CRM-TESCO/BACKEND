@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 
 const S = new mongoose.Schema({
   name: { type: String, required: true },                    // file name
@@ -8,4 +9,4 @@ const S = new mongoose.Schema({
   file: { id: String, name: String, size: Number, type: { type: String } },
 }, { timestamps: true });
 
-module.exports = mongoose.model('DesignDocument', S, 'master_design_documents');
+module.exports = linkable('DesignDocument', mongoose.model('DesignDocument', S, 'master_design_documents'));

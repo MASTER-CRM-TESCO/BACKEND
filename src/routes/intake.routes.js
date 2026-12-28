@@ -8,6 +8,8 @@ const Lead = require('../models/sales/Lead');
 const { handle, freeId, HttpError } = require('../lib/crud');
 const { notify } = require('../lib/notify');
 const { ymd, stamp } = require('../lib/dates');
+const { linked, within } = require('../portals/core');
+const { intake } = require('../portals/sales');
 
 const SOURCES = { email: 'EMAIL', whatsapp: 'WHATSAPP', website: 'WEBSITE ENQUIRY', meta_ads: 'META LEADS', meta: 'META LEADS', google_ads: 'META LEADS', linkedin: 'LINKEDIN LEADS', referral: 'REFERRAL', cold: 'COLD CALLING' };
 const digest = (s) => crypto.createHash('sha256').update(String(s)).digest();
@@ -75,7 +77,7 @@ async function known(email, phone) {
 }
 
 const FILL = ['email', 'phone', 'projectType', 'city', 'area', 'timeline', 'platform', 'adSet', 'adName', 'campaign'];
-router.post('/', withKey, handle(async (req, res) => {
+const receive = handle(async (req, res) => {
   const { at, dated, ...v } = read(req.body || {});
   if (notAName(v.name) || (v.name === 'Unknown' && !v.email && !v.phone.replace(/\D/g, ''))) return res.json({ success: true, status: 'skipped', reason: 'Not a valid lead enquiry (failed name/contact validation).' });
 
@@ -102,7 +104,9 @@ router.post('/', withKey, handle(async (req, res) => {
   }
   notify('sales', { type: 'lead', title: 'New Lead Received', message: `${lead.name} (${lead.id}) is waiting for a manager.`, link: '/sales/lead-management', roles: ['Sales Coordinator', 'Sales Head'], userName: '' });
   return res.status(201).json({ success: true, status: 'created', id: lead.id, _id: lead._id });
-}));
+});
+// While Sales works on the original portals, enquiries go into their list as well.
+router.post('/', withKey, (req, res) => (linked('sales') ? within(intake(req), () => receive(req, res)) : receive(req, res)));
 router.use((e, req, res, next) => (e.status ? res.status(e.status).json({ success: false, message: e.message }) : next(e)));
 
 module.exports = router;

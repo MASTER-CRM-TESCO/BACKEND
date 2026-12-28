@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 // Client payments RECEIVED (separate from vendor payments).
 const Line = new mongoose.Schema({ amount: Number, date: String, method: String, refNo: String, remarks: String, dueDate: String, by: String }, { _id: false });
 const S = new mongoose.Schema({
@@ -10,4 +11,4 @@ const S = new mongoose.Schema({
   collectionAmount: Number, collectionDate: String, collectionMethod: String,
   paymentTerms: String, payments: [Line], notes: String, createdBy: String,
 }, { timestamps: true, strict: false, collection: 'procurement_project_payments' });
-module.exports = mongoose.model('ProcProjectPayment', S);
+module.exports = linkable('ProcProjectPayment', mongoose.model('ProcProjectPayment', S));

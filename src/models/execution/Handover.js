@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 // A confirmed Sales order, waiting for the Execution Head to accept or reject it.
 const S = new mongoose.Schema({
@@ -14,4 +15,4 @@ const S = new mongoose.Schema({
   procStatus: { type: String, default: 'pending' }, procProjectId: String, procRejectReason: String, procReviewedBy: String, procReviewedAt: Date,
   procHistory: { type: [Mixed], default: [] },              // { status, by, note, at }
 }, { timestamps: true });
-module.exports = mongoose.model('ExecHandover', S, 'exec_handovers');
+module.exports = linkable('ExecHandover', mongoose.model('ExecHandover', S, 'exec_handovers'));

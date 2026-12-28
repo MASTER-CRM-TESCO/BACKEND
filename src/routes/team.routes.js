@@ -5,6 +5,7 @@ const User = require('../models/User');
 const { MODULES } = require('../config/modules');
 const { handle, HttpError } = require('../lib/crud');
 const { holds } = require('../lib/access');
+const { linked, portals, linkFor, within } = require('../portals/core');
 const { assertNameFree, renameEverywhere, assertAccount, assertPassword } = require('../lib/accounts');
 
 // Procurement and HRMS logins are created by the MD: in the original portals neither an
@@ -25,6 +26,55 @@ router.param('module', (req, res, next, id) => {
   if (!req.user.canAccess(id)) return res.status(403).json({ success: false, message: `No access to the ${id} module.` });
   next();
 });
+
+// A connected module uses the login accounts of its original portal: the people, roles and
+// passwords are the ones they already have there.
+const remote = (fn) => (req, res, next) => {
+  const m = req.params.module;
+  if (!linked(m) || !portals[m].team) return next();
+  return handle(async () => {
+    const L = await linkFor(req, m);
+    if (!L) throw portals[m].api.ended();
+    const out = await within(L, () => fn(L, portals[m].team, req));
+    res.status(req.method === 'POST' && !req.params.id ? 201 : 200).json({ success: true, data: out });
+  })(req, res);
+};
+const remoteHead = (L, t) => { if (!t.head(L)) throw new HttpError(403, 'Only the department head can manage accounts.'); };
+const remoteUser = async (L, t, id) => {
+  remoteHead(L, t);
+  const u = (await t.list(L)).find((x) => x._id === id);
+  if (!u) throw new HttpError(404, 'Account not found.');
+  return u;
+};
+router.get('/:module/names', remote(async (L, t, req) => (await (t.names || t.list)(L)).filter((u) => u.isActive !== false && (!req.query.role || u.role === req.query.role))
+  .map(({ _id, name, role, designation, employeeId }) => ({ _id, name, role, designation, employeeId })).sort((a, b) => a.name.localeCompare(b.name))));
+router.get('/:module', remote((L, t) => { remoteHead(L, t); return t.list(L); }));
+router.post('/:module', remote((L, t, req) => {
+  remoteHead(L, t);
+  const b = req.body || {};
+  assertAccount(b); assertRole(req.params.module, b.role); assertPassword(b.password);
+  return t.create(L, b);
+}));
+router.patch('/:module/:id', remote(async (L, t, req) => {
+  const u = await remoteUser(L, t, req.params.id), b = req.body || {}, self = u._id === L.session.id;
+  assertAccount(b, true);
+  if (b.role !== undefined) assertRole(req.params.module, b.role);
+  if (self && b.role !== undefined && b.role !== u.role) throw new HttpError(400, 'You cannot change your own role.');
+  if (self && b.isActive === false) throw new HttpError(400, 'You cannot deactivate your own account.');
+  return t.update(L, u, b);
+}));
+router.post('/:module/:id/password', remote(async (L, t, req) => {
+  const u = await remoteUser(L, t, req.params.id);
+  assertPassword(req.body && req.body.newPassword);
+  await t.password(L, u, req.body.newPassword);
+  return null;
+}));
+router.delete('/:module/:id', remote(async (L, t, req) => {
+  const u = await remoteUser(L, t, req.params.id);
+  if (u._id === L.session.id) throw new HttpError(400, 'You cannot delete your own account.');
+  await t.remove(L, u);
+  return null;
+}));
 
 // Names for "assign to" lists; open to everyone in the module.
 router.get('/:module/names', handle(async (req, res) => {

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const Mixed = mongoose.Schema.Types.Mixed;
 const Budget = new mongoose.Schema({ head: String, performa: Number, approved: Number, poValue: Number, actual: Number, remarks: String }, { _id: false });
 const Term = new mongoose.Schema({ term: String, percentage: Number, value: Number }, { _id: false });
@@ -14,4 +15,4 @@ const S = new mongoose.Schema({
   quotedPrice: Number, paymentTerms: [Term], budgetHeads: [Budget], materialDescription: String, notes: String, createdBy: String,
   history: { type: [Mixed], default: [] },               // { action, by, at, changes: [{ field, from, to }] }
 }, { timestamps: true, strict: false, collection: 'procurement_projects' });
-module.exports = mongoose.model('ProcProject', S);
+module.exports = linkable('ProcProject', mongoose.model('ProcProject', S));

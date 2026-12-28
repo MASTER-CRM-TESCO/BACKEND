@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const S = new mongoose.Schema({
   leadId: String, title: String, customer: String,
   date: String, timeStart: String, timeEnd: String,        // YYYY-MM-DD, HH:mm
@@ -13,4 +14,4 @@ const S = new mongoose.Schema({
   rescheduleHistory: { type: [mongoose.Schema.Types.Mixed], default: [] },
   createdBy: String,
 }, { timestamps: true, strict: false });
-module.exports = mongoose.model('SalesAppointment', S, 'sales_appointments');
+module.exports = linkable('SalesAppointment', mongoose.model('SalesAppointment', S, 'sales_appointments'));

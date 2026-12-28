@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 // Payments made to vendors against a purchase order.
 const S = new mongoose.Schema({
   id: { type: String, required: true, unique: true },    // PMT-001
@@ -7,4 +8,4 @@ const S = new mongoose.Schema({
   remarks: String, dueDate: String, createdBy: String,
   events: { type: [mongoose.Schema.Types.Mixed], default: [] }, // { action, by, at }
 }, { timestamps: true, collection: 'procurement_payments' });
-module.exports = mongoose.model('ProcPayment', S);
+module.exports = linkable('ProcPayment', mongoose.model('ProcPayment', S));

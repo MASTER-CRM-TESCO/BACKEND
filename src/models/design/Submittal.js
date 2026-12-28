@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 
 // A file handed in by the design team for one request. Every upload is kept, as version history.
 const S = new mongoose.Schema({
@@ -11,4 +12,4 @@ const S = new mongoose.Schema({
   status: { type: String, default: 'Pending Head Review' },  // / Approved by Head / Revision Requested / Rejected
 }, { timestamps: true });
 
-module.exports = mongoose.model('DesignSubmittal', S, 'master_design_submittals');
+module.exports = linkable('DesignSubmittal', mongoose.model('DesignSubmittal', S, 'master_design_submittals'));

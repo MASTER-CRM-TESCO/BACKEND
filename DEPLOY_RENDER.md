@@ -46,6 +46,7 @@ connects the two. ~20 minutes.
 | `CLIENT_URL` | your Vercel URL(s), comma-separated, **no trailing slash** — e.g. `https://tesco-master-crm.vercel.app,https://crm.tescostructures.in` |
 | `ERM_API_URL` | address of the original ERM's server, the same value as `VITE_API_URL` in the ERM website's settings. Without it ERM shows "not connected" |
 | `HRMS_API_URL` | address of the original HRMS's server, the same value as `VITE_API_URL` in the HRMS website's settings. Without it HRMS shows "not connected" |
+| `DESIGN_API_URL`, `PROCUREMENT_API_URL`, `EXECUTION_API_URL`, `SALES_COORDINATOR_API_URL`, `SALES_MANAGER_API_URL`, `SALES_HEAD_API_URL`, `HANDOVER_API_URL` | addresses of the original department portals' servers, the same value as `VITE_API_URL` in each website's settings. Set them together. An empty one leaves that module on Master CRM's own records |
 | `MAX_STORAGE_MB` | optional, total space for uploads (2048 when not set) |
 | `SEED_PASSWORD` | optional, only used by `npm run seed` |
 

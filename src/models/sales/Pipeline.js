@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { linkable } = require('../../portals/core');
 const S = new mongoose.Schema({
   id: { type: String, required: true, unique: true },      // OP-<lead number>
   leadId: String, customer: String, company: String, service: String,
@@ -6,4 +7,4 @@ const S = new mongoose.Schema({
   assignedTo: String, expectedClose: String, value: { type: Number, default: 0 },
   lastActivity: String, followUp: String, manager: String, createdBy: String,
 }, { timestamps: true });
-module.exports = mongoose.model('SalesPipeline', S, 'sales_pipeline');
+module.exports = linkable('SalesPipeline', mongoose.model('SalesPipeline', S, 'sales_pipeline'));

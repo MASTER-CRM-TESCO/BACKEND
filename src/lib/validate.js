@@ -32,4 +32,4 @@ function check(body, rules, { partial = false, labels = {} } = {}) {
   return null;
 }
 
-module.exports = { check, blank };
+module.exports = { check, blank, words };
