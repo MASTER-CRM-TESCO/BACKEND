@@ -43,7 +43,7 @@ const login = async (e) => (await request(app).post('/api/auth/login').send({ em
 
 (async () => {
   await addUser({ name: 'PM', email: 'pm@x.com', password: 'x', access: [{ module: 'procurement', role: 'Purchase Manager' }] });
-  await addUser({ name: 'Admin', email: 'admin@x.com', password: 'x', access: [{ module: 'procurement', role: 'Purchase Admin' }] });
+  await addUser({ name: 'Admin', email: 'admin@x.com', password: 'x', access: [{ module: 'procurement', role: 'Accounts Manager' }] });
   await addUser({ name: 'Sales', email: 'sales@x.com', password: 'x', access: [{ module: 'sales', role: 'Sales Coordinator' }] });
   const pm = await login('pm@x.com'), admin = await login('admin@x.com'), sales = await login('sales@x.com');
   const call = (m, t, p, b) => { const r = request(app)[m](`/api/procurement/${p}`).set({ Authorization: `Bearer ${t}` }); return b ? r.send(b) : r; };
@@ -138,7 +138,7 @@ const login = async (e) => (await request(app).post('/api/auth/login').send({ em
 
   const d1 = (await G(pm, 'dashboard')).body, d2 = (await G(admin, 'dashboard')).body;
   ok('dashboard counts orders, vendors and projects', d1.purchaseOrders.count === 3 && d1.fabricators.total === 2 && d1.projects.total === 4);
-  ok('payments on the dashboard only for the Purchase Admin', !d1.clientPayments && !d1.vendorPayments && d2.vendorPayments.records === 1 && d2.clientPayments.received === 150000);
+  ok('payments on the dashboard only for the Accounts Manager', !d1.clientPayments && !d1.vendorPayments && d2.vendorPayments.records === 1 && d2.clientPayments.received === 150000);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

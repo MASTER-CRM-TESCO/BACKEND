@@ -14,9 +14,9 @@ const CHALLAN_STATUS = ['Received', 'Partial', 'Pending'];
 const PURPOSES = ['Supply to Site', 'Job Work', 'Returnable', 'Non-Returnable'];
 const STAGES = ['Ordered', 'Processing', 'Dispatched', 'In Transit', 'Reached Site'];
 
-// Client money, vendor payments, new projects and handover decisions belong to the Purchase
-// Admin. A Purchase Manager works with vendors, orders, requests and challans.
-const isAdmin = (user) => holds(user, 'procurement', 'Purchase Admin');
+// Client money, vendor payments, new projects and handover decisions belong to the Accounts
+// Manager. A Purchase Manager works with vendors, orders, requests and challans.
+const isAdmin = (user) => holds(user, 'procurement', 'Accounts Manager');
 
 const text = (v) => String(v ?? '').trim();
 const poKey = (v) => text(v).toUpperCase();

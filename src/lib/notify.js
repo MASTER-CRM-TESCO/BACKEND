@@ -1,4 +1,5 @@
 const Notification = require('../models/master/Notification');
+const { formerNames } = require('../config/modules');
 
 // Record a notification in the background. A failure must never undo the action it describes.
 function notify(moduleId, n) {
@@ -11,7 +12,8 @@ function notify(moduleId, n) {
 function inbox(user, moduleId) {
   const mine = [{ userName: user.name }];
   if (user.employeeId) mine.push({ employeeId: user.employeeId });
-  mine.push(user.isSuperAdmin ? { 'roles.0': { $exists: true } } : { roles: { $in: user.rolesIn(moduleId) } });
+  const roles = user.rolesIn(moduleId);
+  mine.push(user.isSuperAdmin ? { 'roles.0': { $exists: true } } : { roles: { $in: [...roles, ...formerNames(moduleId, roles)] } });
   return { module: moduleId, $or: mine };
 }
 

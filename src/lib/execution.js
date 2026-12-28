@@ -37,7 +37,7 @@ async function sendHandover(order, by) {
   else await Handover.create({ ...set, ref: o.id, received: ymd(), activity: [entry] });
   const news = { type: 'handover', title: old ? `Handover ${o.id} updated` : 'New handover from Sales', message: `${o.id} · ${o.client}${o.location ? `, ${o.location}` : ''} · ${inr(o.value)}` };
   if (!accepted) heads({ ...news, link: `/execution/handovers?open=${o.id}` });
-  if (!old || old.procStatus !== 'accepted') notify('procurement', { roles: ['Purchase Manager', 'Purchase Admin'], ...news, link: `/procurement/sales-handovers?open=${o.id}` });
+  if (!old || old.procStatus !== 'accepted') notify('procurement', { roles: ['Purchase Manager', 'Accounts Manager'], ...news, link: `/procurement/sales-handovers?open=${o.id}` });
 }
 
 // The project an accepted handover becomes. One handover never makes two projects.

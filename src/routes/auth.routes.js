@@ -6,10 +6,11 @@ const loginLimiter = require('../middleware/loginLimiter');
 const { assertNameFree, renameEverywhere, assertAccount } = require('../lib/accounts');
 const { fail } = require('../lib/crud');
 
-// POST /api/auth/login  — Body: { email (or employeeId), password }
+// POST /api/auth/login  — Body: { email (or employeeId), password, role? }
+// A chosen role must be one the account holds; it never grants anything.
 router.post('/login', loginLimiter, async (req, res) => {
   try {
-    const { email, password } = req.body || {};
+    const { email, password, role } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ success: false, message: 'Please provide email/ID and password.' });
     }
@@ -25,11 +26,16 @@ router.post('/login', loginLimiter, async (req, res) => {
       return res.status(403).json({ success: false, message: 'Account is deactivated. Contact admin.' });
     }
 
+    if (role && !user.canSignInAs(role)) {
+      const held = [...new Set([...user.access.map((g) => g.role), 'ERM'])].join(' or ');
+      return res.status(403).json({ success: false, message: `This account does not have the ${String(role).slice(0, 40)} role. Choose ${held} to sign in.` });
+    }
+
     user.lastLoginAt = new Date();
     await user.save({ validateBeforeSave: false });
 
     const token = signToken(user);
-    return res.json({ success: true, message: 'Login successful', token, user: user.toSafeJSON() });
+    return res.json({ success: true, message: 'Login successful', token, home: user.homeModule(role), user: user.toSafeJSON() });
   } catch (err) {
     console.error('Login error:', err);
     return res.status(500).json({ success: false, message: 'Server error during login.' });

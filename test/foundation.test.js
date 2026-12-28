@@ -20,7 +20,7 @@ t('all 6 modules present', () => assert.strictEqual(MODULE_IDS.length, 6));
 console.log('User access methods');
 const coord = new User({ name: 'Indhumathi', email: 'i@x.com', password: 'x', access: [{ module: 'sales', role: 'Sales Coordinator' }] });
 const md = new User({ name: 'MD', email: 'md@x.com', password: 'x', isSuperAdmin: true });
-const multi = new User({ name: 'Multi', email: 'm@x.com', password: 'x', access: [{ module: 'sales', role: 'Sales Manager' }, { module: 'erm', role: 'Employee' }] });
+const multi = new User({ name: 'Multi', email: 'm@x.com', password: 'x', access: [{ module: 'sales', role: 'Sales Manager' }, { module: 'erm', role: 'ERM' }] });
 
 t('coordinator can access sales', () => assert.ok(coord.canAccess('sales')));
 t('coordinator cannot access hrms', () => assert.ok(!coord.canAccess('hrms')));

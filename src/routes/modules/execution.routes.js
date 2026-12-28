@@ -218,7 +218,7 @@ const MATERIAL_LABELS = { material: 'Material / item', qty: 'Quantity', neededBy
 const MATERIAL_FIELDS = ['category', 'material', 'spec', 'qty', 'unit', 'neededBy', 'notes', 'boq'];
 const myMaterials = async (req) => (teamOnly(req) ? { $or: [{ requestedBy: req.user.name }, { projectId: { $in: (await Project.find(mySites(req))).map((p) => p.id) } }] } : {});
 const logged = (m, to, req, note) => [...(m.statusLog || []), { to, by: req.user.name, portal: 'execution', note, at: new Date() }];
-const toProcurement = (m) => notify('procurement', { roles: ['Purchase Manager', 'Purchase Admin'], type: 'material', title: 'New material request', message: `${m.ref} · ${m.material}${m.qty ? ` · ${m.qty} ${m.unit || ''}` : ''} (${m.projectName})`, link: `/procurement/material-requests?open=${m.ref}` });
+const toProcurement = (m) => notify('procurement', { roles: ['Purchase Manager', 'Accounts Manager'], type: 'material', title: 'New material request', message: `${m.ref} · ${m.material}${m.qty ? ` · ${m.qty} ${m.unit || ''}` : ''} (${m.projectName})`, link: `/procurement/material-requests?open=${m.ref}` });
 const materialInput = (b, partial) => {
   const body = Object.fromEntries(MATERIAL_FIELDS.filter((k) => b && b[k] !== undefined).map((k) => [k, k === 'boq' ? b.boq : k === 'qty' ? (text(b.qty) === '' ? 0 : b.qty) : text(b[k])]));
   if ('boq' in body && (!Array.isArray(body.boq) || body.boq.some((f) => !f || !f.id))) throw new HttpError(400, 'Attach the BOQ again.');

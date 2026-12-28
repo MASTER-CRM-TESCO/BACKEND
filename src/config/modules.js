@@ -1,5 +1,8 @@
 // Central registry of Master CRM modules and the roles each one supports.
-// These role names mirror the real portals so the frontend role switchers map 1:1.
+// These role names mirror the login roles of the real portals:
+// - HRMS has a single kind of login, the HR admin.
+// - ERM has a single kind of login. Manager Access there comes from the ERM account itself.
+// - Procurement tells the Purchase Manager (no money) from the Accounts Manager (full portal).
 // Access control is driven entirely by this registry + the User.access grants.
 
 const MODULES = {
@@ -21,21 +24,33 @@ const MODULES = {
   hrms: {
     id: 'hrms',
     name: 'HRMS',
-    roles: ['HR Admin', 'HR Manager'],
+    roles: ['HR Admin'],
   },
   erm: {
     id: 'erm',
     name: 'ERP / ERM',
-    roles: ['Employee', 'Manager'],
+    roles: ['ERM'],
   },
   procurement: {
     id: 'procurement',
     name: 'Procurement',
-    roles: ['Purchase Manager', 'Purchase Admin'],
+    roles: ['Purchase Manager', 'Accounts Manager'],
   },
 };
 
 const MODULE_IDS = Object.keys(MODULES);
+
+// Role names used before December 2026. Accounts and notifications saved with them keep working.
+const FORMER_ROLES = {
+  hrms: { 'HR Manager': 'HR Admin' },
+  erm: { Employee: 'ERM', Manager: 'ERM' },
+  procurement: { 'Purchase Admin': 'Accounts Manager' },
+};
+const currentRole = (moduleId, role) => (FORMER_ROLES[moduleId] || {})[role] || role;
+const formerNames = (moduleId, roles) => Object.entries(FORMER_ROLES[moduleId] || {}).filter(([, now]) => roles.includes(now)).map(([old]) => old);
+
+// The module a login role belongs to.
+const moduleOfRole = (role) => MODULE_IDS.find((id) => MODULES[id].roles.includes(role));
 
 // Validate that a (module, role) pair is legal per the registry.
 function isValidAccess(moduleId, role) {
@@ -43,4 +58,4 @@ function isValidAccess(moduleId, role) {
   return !!m && m.roles.includes(role);
 }
 
-module.exports = { MODULES, MODULE_IDS, isValidAccess };
+module.exports = { MODULES, MODULE_IDS, isValidAccess, currentRole, formerNames, moduleOfRole };

@@ -48,14 +48,14 @@ const JOBS = {
     }
   },
 
-  // Late deliveries go to everyone in Procurement, payments that are due to the Purchase Admin.
+  // Late deliveries go to everyone in Procurement, payments that are due to the Accounts Manager.
   async procurement(today) {
     const P = require('./procurement');
     const orders = P.groupOrders(await require('../models/procurement/PurchaseOrder').find({}), await require('../models/procurement/Supplier').find({}), today);
     for (const g of orders) {
       const link = `/procurement/purchase-orders?open=${encodeURIComponent(g.po)}`;
-      if (g.overdueDays > 0) notify('procurement', { onceKey: `po-late:${g.po}:${g.expDate}`, type: 'delivery', title: 'Delivery overdue', message: `${g.po} from ${g.vendorName} is ${g.overdueDays} day(s) late.`, roles: ['Purchase Manager', 'Purchase Admin'], link });
-      if (g.payOverdueDays > 0) notify('procurement', { onceKey: `po-due:${g.po}:${g.dueDate}`, type: 'payment', title: 'Vendor payment overdue', message: `${inr(g.out)} to ${g.vendorName} for ${g.po}.`, roles: ['Purchase Admin'], link: `/procurement/payment-progress?tab=vendor&open=${encodeURIComponent(g.po)}` });
+      if (g.overdueDays > 0) notify('procurement', { onceKey: `po-late:${g.po}:${g.expDate}`, type: 'delivery', title: 'Delivery overdue', message: `${g.po} from ${g.vendorName} is ${g.overdueDays} day(s) late.`, roles: ['Purchase Manager', 'Accounts Manager'], link });
+      if (g.payOverdueDays > 0) notify('procurement', { onceKey: `po-due:${g.po}:${g.dueDate}`, type: 'payment', title: 'Vendor payment overdue', message: `${inr(g.out)} to ${g.vendorName} for ${g.po}.`, roles: ['Accounts Manager'], link: `/procurement/payment-progress?tab=vendor&open=${encodeURIComponent(g.po)}` });
     }
   },
 };

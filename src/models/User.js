@@ -1,10 +1,10 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-const { isValidAccess, MODULE_IDS } = require('../config/modules');
+const { isValidAccess, MODULE_IDS, currentRole, moduleOfRole } = require('../config/modules');
 
 // One grant = access to a single module under a single role.
 // A person can hold several grants (e.g. Sales Coordinator + Sales Manager,
-// or an Execution Head who is also an ERM Employee).
+// or an Execution Head who is also an ERM user).
 const accessSchema = new mongoose.Schema(
   {
     module: { type: String, enum: MODULE_IDS, required: true },
@@ -38,6 +38,14 @@ const userSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Accounts saved under a former role name get the current one when they are read,
+// and it is stored the next time the account is saved (at the latest at the next login).
+userSchema.post('init', function () {
+  const now = this.access.map((g) => ({ module: g.module, role: currentRole(g.module, g.role) }));
+  if (now.every((g, i) => g.role === this.access[i].role)) return;
+  this.access = now.filter((g, i) => now.findIndex((x) => x.module === g.module && x.role === g.role) === i);
+});
+
 // Hash password on create/change.
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();
@@ -69,6 +77,21 @@ userSchema.methods.rolesIn = function (moduleId) {
   return this.access.filter((g) => g.module === moduleId).map((g) => g.role);
 };
 
+// May this account sign in under the chosen login role? Everyone has their own ERM.
+userSchema.methods.canSignInAs = function (role) {
+  const moduleId = moduleOfRole(role);
+  return !!moduleId && (moduleId === 'erm' || this.canAccess(moduleId, role));
+};
+
+// The module whose dashboard opens after login: the chosen role's, else the person's only
+// department. Null means the Master dashboard (MDs and people with several departments).
+userSchema.methods.homeModule = function (role) {
+  if (role) return moduleOfRole(role) || null;
+  if (this.isSuperAdmin) return null;
+  const departments = this.allowedModules().filter((m) => m !== 'erm');
+  return departments.length > 1 ? null : departments[0] || 'erm';
+};
+
 userSchema.methods.toSafeJSON = function () {
   return {
     id: this._id,
@@ -81,6 +104,7 @@ userSchema.methods.toSafeJSON = function () {
     isSuperAdmin: this.isSuperAdmin,
     access: this.access,
     modules: this.allowedModules(),
+    home: this.homeModule(),
     isActive: this.isActive,
     preferences: this.preferences || {},
     lastLoginAt: this.lastLoginAt,

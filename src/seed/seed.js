@@ -32,7 +32,7 @@ const USERS = [
   { name: 'HR Admin', email: 'hr@tescostructures.com', employeeId: 'TES030', designation: 'HR Administrator', department: 'HRM', access: [{ module: 'hrms', role: 'HR Admin' }] },
 
   // --- ERM (self-service) ---
-  { name: 'Monica R', email: 'monica.tescodigitals@gmail.com', employeeId: 'TES047', designation: 'Web Developer', department: 'Software Development', access: [{ module: 'erm', role: 'Employee' }] },
+  { name: 'Monica R', email: 'monica.tescodigitals@gmail.com', employeeId: 'TES047', designation: 'Web Developer', department: 'Software Development', access: [{ module: 'erm', role: 'ERM' }] },
 
   // --- Procurement ---
   { name: 'Purchase Manager', email: 'purchase@tescostructures.com', employeeId: 'TES040', designation: 'Purchase Manager', department: 'Purchase', access: [{ module: 'procurement', role: 'Purchase Manager' }] },

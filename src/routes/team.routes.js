@@ -7,9 +7,11 @@ const { handle, HttpError } = require('../lib/crud');
 const { holds } = require('../lib/access');
 const { assertNameFree, renameEverywhere, assertAccount, assertPassword } = require('../lib/accounts');
 
+// Procurement and HRMS logins are created by the MD: in the original portals neither an
+// Accounts Manager nor HR can create logins.
 const HEADS = {
   sales: ['Sales Head'], design: ['Design Head'], execution: ['Execution Head'],
-  procurement: ['Purchase Admin'], hrms: ['HR Admin'], erm: [],
+  procurement: [], hrms: [], erm: [],
 };
 
 const view = (moduleId) => (u) => ({
@@ -72,7 +74,7 @@ async function load(req) {
   headOnly(req);
   const user = await User.findOne({ _id: req.params.id, 'access.module': req.params.module });
   if (!user) throw new HttpError(404, 'Account not found.');
-  const outside = user.isSuperAdmin || user.access.some((g) => g.module !== req.params.module && !(g.module === 'erm' && g.role === 'Employee'));
+  const outside = user.isSuperAdmin || user.access.some((g) => g.module !== req.params.module && g.module !== 'erm');
   if (outside && !req.user.isSuperAdmin) throw new HttpError(403, 'This person also has access to other modules. Ask a Managing Director to change the account.');
   return user;
 }

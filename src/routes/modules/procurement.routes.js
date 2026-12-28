@@ -23,7 +23,7 @@ const { text, poKey, same, isAdmin } = P;
 
 const send = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const plain = (d) => (d.toObject ? d.toObject() : { ...d });
-const adminOnly = (req, what) => { if (!isAdmin(req.user)) throw new HttpError(403, `Only a Purchase Admin can ${what}.`); };
+const adminOnly = (req, what) => { if (!isAdmin(req.user)) throw new HttpError(403, `Only an Accounts Manager can ${what}.`); };
 const need = async (Model, id, key, label) => {
   const doc = await Model.findOne(byId(id, key));
   if (!doc) throw new HttpError(404, `${label} not found.`);
@@ -190,7 +190,7 @@ crud(router, 'vendors', Supplier, {
 
 // ---- Projects ----
 const TRACKED = { name: 'Name', code: 'Code', status: 'Status', client: 'Client', budget: 'Budget', creationDate: 'Creation Date', projectLocation: 'Project Location', contactDetails: 'Contact Details', mobileNumber: 'Mobile', altMobile: 'Alternate Mobile', emailWhatsapp: 'Email / WhatsApp', gstNumber: 'GST Number', billingName: 'Billing Name', siteAddress: 'Site Address', billingAddress: 'Billing Address', salespersonName: 'Salesperson', dateOfOrder: 'Date of Order', proposalRefNo: 'Proposal Ref', leadRef: 'Lead Ref', typeOfProject: 'Type of Project', projectSize: 'Project Size', materialDescription: 'Material Description', startDate: 'Start Date', tentativeCompletionDate: 'Completion Date', quotedPrice: 'Quoted Price', notes: 'Notes' };
-// Client prices are for the Purchase Admin only.
+// Client prices are for the Accounts Manager only.
 const projectView = (req, d) => {
   const p = plain(d);
   p.status = P.isOngoing(p.status) ? 'Ongoing' : p.status;
@@ -340,7 +340,7 @@ async function vendorPayment(b, self) {
   if (twin) throw new HttpError(409, `This payment is already recorded as ${twin.id}.`);
   return { ...body, po: g.po, vid: g.vid, project };
 }
-router.use(['/vendor-payments', '/client-payments'], (req, res, next) => (isAdmin(req.user) ? next() : res.status(403).json({ success: false, message: 'Payments are open to the Purchase Admin only.' })));
+router.use(['/vendor-payments', '/client-payments'], (req, res, next) => (isAdmin(req.user) ? next() : res.status(403).json({ success: false, message: 'Payments are open to the Accounts Manager only.' })));
 router.get('/vendor-payments', handle(async (req, res) => {
   const [orders, pays] = await Promise.all([allOrders(), Payment.find({}).sort({ createdAt: -1 })]);
   send(res, orders.flatMap((g) => P.paymentRows(g, pays.filter((p) => p.po === g.po))));

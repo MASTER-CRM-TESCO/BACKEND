@@ -42,7 +42,7 @@ Endpoints can further restrict by role with `requireRole(id, 'Role A', 'Role B')
 |---|---|---|---|
 | GET | `/api/health` | — | liveness |
 | GET | `/api/modules` | — | module + role catalog (for the home grid) |
-| POST | `/api/auth/login` | — | `{ email\|employeeId, password }` → `{ token, user }` |
+| POST | `/api/auth/login` | — | `{ email\|employeeId, password, role? }` → `{ token, home, user }` |
 | POST | `/api/auth/logout` | JWT | audit hook |
 | GET | `/api/auth/me` | JWT | current user (+ allowed `modules`) |
 | PATCH | `/api/auth/profile` | JWT | update name/phone/designation/department |
