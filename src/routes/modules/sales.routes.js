@@ -15,7 +15,7 @@ const { sendHandover } = require('../../lib/execution');
 const { notify } = require('../../lib/notify');
 const { num, inr } = require('../../lib/money');
 const { ymd, hm, stamp, daysBetween } = require('../../lib/dates');
-const { LEAD_STATUS, STAGES, APPT_STATUS, stageOf, isUnassigned } = require('../../lib/salesRules');
+const { LEAD_STATUS, STAGES, APPT_STATUS, stageOf, isUnassigned, movesOn } = require('../../lib/salesRules');
 
 const OFFICE = ['Sales Coordinator', 'Sales Head'];
 const isManagerOnly = (user) => only(user, 'sales', 'Sales Manager', ...OFFICE);
@@ -32,14 +32,14 @@ function tell(manager, type, title, message, link) {
   notify('sales', { type, title, message, link, roles: OFFICE, userName: isUnassigned(manager) ? '' : manager });
 }
 
-// Add a line to a lead's history, and optionally move the lead to a new status.
+// Add a line to a lead's history, and optionally move the lead on to a later status.
 async function onLead(leadId, req, message, status) {
   if (!leadId) return;
   const lead = await Lead.findOne({ id: leadId });
   if (!lead) return;
   const history = [...(lead.history || []), { timestamp: stamp(), message, by: req.user.name }];
   const set = { history };
-  if (status && lead.status !== status) {
+  if (status && movesOn(lead.status, status)) {
     set.status = status;
     history.push({ timestamp: stamp(), message: `Status changed from ${lead.status} to ${status}`, by: req.user.name });
   }
@@ -85,6 +85,11 @@ function tidyLead(body) {
   if ('manager' in body && isUnassigned(body.manager)) body.manager = 'Unassigned';
   if ('projectValue' in body && !blank(body.projectValue)) body.projectValue = String(num(body.projectValue));
 }
+// Leads nobody has taken yet. A manager sees them, but only the office can assign them.
+const FREE = { manager: { $in: ['Unassigned', '', null] } };
+router.get('/leads', (req, res, next) => (req.query.unassigned && isManagerOnly(req.user) ? handle(async () => {
+  res.json({ success: true, data: await Lead.find({ $or: [mine(req), FREE] }).sort({ createdAt: -1 }).limit(5000) });
+})(req, res) : next()));
 crud(router, 'leads', Lead, {
   idPrefix: 'LD', idStart: 1700, scope: mine, locked: ['history', 'followUpDone', 'notesAt', 'notesBy'],
   labels: { name: 'Customer name', phone: 'Phone number', source: 'Lead source', services: 'Service' },
@@ -138,7 +143,7 @@ router.post('/leads/:id/follow-up', handle(async (req, res) => {
   if (blank(remark)) throw new HttpError(400, 'Remark is required.');
   if (!none) {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(next || '')) throw new HttpError(400, 'Choose the next follow-up date and time.');
-    if (next.slice(0, 10) < ymd()) throw new HttpError(400, 'The next follow-up cannot be in the past.');
+    if (next.slice(0, 16) < `${ymd()}T${hm()}`) throw new HttpError(400, 'The next follow-up cannot be in the past.');
   }
   const message = none ? 'Follow-up done. No further follow-up needed.' : `Follow-up done. Next on ${next.slice(0, 10).split('-').reverse().join('-')} at ${next.slice(11, 16)}`;
   const doc = await Lead.findOneAndUpdate({ _id: lead._id }, {
@@ -295,7 +300,7 @@ crud(router, 'quotations', Quotation, {
   },
   after: {
     async create(q, req) {
-      await onLead(q.leadId, req, `Quotation ${q.id} ${q.file ? 'uploaded' : 'requested'} for ${inr(q.amount)}`, 'QUOTATION SEND');
+      await onLead(q.leadId, req, `Quotation ${q.id} ${q.file ? 'uploaded' : 'requested'} for ${inr(q.amount)}`);
       tell(q.manager, 'quotation', q.file ? 'Quotation Uploaded' : 'Quotation Requested', `${q.client} (${q.id}), ${inr(q.amount)}.`, '/sales/quotations');
     },
     async update(q, old, req) {
@@ -517,7 +522,9 @@ const sum = (arr, k) => arr.reduce((s, p) => s + num(p[k]), 0);
 // As in the original portals: every open follow-up that has passed or was never scheduled.
 const isOverdue = (l) => !l.followUpDone && l.status !== 'JUNK' && (!/^\d{4}-\d{2}-\d{2}/.test(l.followUp || '') || l.followUp.slice(0, 16) < `${ymd()}T${hm()}`);
 
-function summary({ leads, appts, quotes, orders, payments, pipeline }, today) {
+// `awaiting` tells which quotations count as pending: the office counts those waiting for the
+// Sales Head, a manager every one that is not approved yet.
+function summary({ leads, appts, quotes, orders, payments, pipeline }, today, awaiting) {
   const st = (s) => leads.filter((l) => l.status === s).length;
   const visits = appts.filter((a) => has(a.type, 'visit')), meets = appts.filter((a) => !has(a.type, 'visit'));
   const done = (list) => list.filter((a) => a.status === 'Completed').length;
@@ -525,7 +532,7 @@ function summary({ leads, appts, quotes, orders, payments, pipeline }, today) {
     leads: {
       total: leads.length, unassigned: leads.filter((l) => isUnassigned(l.manager)).length,
       newLeads: st('NEW LEAD'), hot: st('HOT'), warm: st('WARM'), cold: st('COLD'), junk: st('JUNK'), lost: st('LOST'),
-      apptFixed: st('APPT FIXED'), quotationSend: st('QUOTATION SEND'), orderConfirmed: orders.length,
+      apptFixed: meets.length, quotationSend: quotes.length, orderConfirmed: orders.length,
       overdue: leads.filter((l) => isOverdue(l)).length,
     },
     appointments: {
@@ -534,7 +541,7 @@ function summary({ leads, appts, quotes, orders, payments, pipeline }, today) {
       rescheduled: appts.filter((a) => (a.rescheduleHistory || []).length || a.rescheduledAt).length,
     },
     quotations: {
-      requested: quotes.length, pending: quotes.filter((q) => q.approvalStatus === 'Pending').length,
+      requested: quotes.length, pending: quotes.filter(awaiting).length,
       approved: quotes.filter((q) => q.approvalStatus === 'Approved').length,
       completed: quotes.filter((q) => ['Prepared', 'Sent'].includes(q.quotationStatus)).length,
     },
@@ -547,8 +554,9 @@ function summary({ leads, appts, quotes, orders, payments, pipeline }, today) {
 router.get('/dashboard', handle(async (req, res) => {
   const { from, to, manager, coordinator } = req.query;
   const f = mine(req), today = ymd();
-  const [leads, appts, quotes, orders, payments, pipeline] = await Promise.all([
-    Lead.find(f), Appointment.find(f), Quotation.find(f), Order.find(mineOrders(req)), Payment.find(f), Pipeline.find(f),
+  const own = isManagerOnly(req.user), awaiting = (q) => (own ? q.approvalStatus !== 'Approved' : q.approvalStatus === 'Pending');
+  const [free, leads, appts, quotes, orders, payments, pipeline] = await Promise.all([
+    own ? Lead.find(FREE) : [], Lead.find(f), Appointment.find(f), Quotation.find(f), Order.find(mineOrders(req)), Payment.find(f), Pipeline.find(f),
   ]);
   const inRange = (d) => (!from || d >= from) && (!to || d <= to);
   const by = (r) => !coordinator || r.createdBy === coordinator;
@@ -562,9 +570,11 @@ router.get('/dashboard', handle(async (req, res) => {
   };
   const only1 = (name) => Object.fromEntries(Object.entries(all).map(([k, rows]) => [k, rows.filter((r) => r.manager === name || (k === 'orders' && r.salesperson === name))]));
   const names = [...new Set(leads.map((l) => l.manager).filter((m) => !isUnassigned(m)))].sort();
+  const figures = summary(manager ? only1(manager) : all, today, awaiting);
+  if (own) figures.leads.unassigned = free.filter((l) => inRange(dayOf(l, 'date'))).length;
   res.json({
-    success: true, ...summary(manager ? only1(manager) : all, today),
-    managers: isManagerOnly(req.user) ? [] : names.map((name) => ({ name, ...summary(only1(name), today) })),
+    success: true, ...figures,
+    managers: own ? [] : names.map((name) => ({ name, ...summary(only1(name), today, awaiting) })),
   });
 }));
 

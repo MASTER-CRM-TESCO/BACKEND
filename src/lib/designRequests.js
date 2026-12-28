@@ -3,6 +3,7 @@
 const DesignRequest = require('../models/design/DesignRequest');
 const { freeId, HttpError } = require('./crud');
 const { check } = require('./validate');
+const ExecProject = require('../models/execution/Project');
 const { notify } = require('./notify');
 const { ymd } = require('./dates');
 
@@ -20,8 +21,14 @@ const tellHead = (r, title, message) => notify('design', { roles: ['Design Head'
 const tellDesigner = (r, title, message, type = 'task') => (r.assignedDesigner && r.assignedDesigner !== 'Unassigned'
   ? notify('design', { userName: r.assignedDesigner, type, title, message, link: link(r, 'assigned-tasks') }) : null);
 const PAGES = { execution: '/execution/design-requests', procurement: '/procurement/projects' };
-const tellSource = (r, title, message) => (PAGES[r.source]
-  ? notify(r.source, { userName: r.sourceUser, type: 'design', title, message, link: `${PAGES[r.source]}?open=${r.source === 'execution' ? r.id : r.projectId || ''}` }) : null);
+// Whoever raised the request hears the outcome. In Execution so do the Head and the site's member.
+async function tellSource(r, title, message) {
+  if (!PAGES[r.source]) return;
+  const site = r.source === 'execution', n = { type: 'design', title, message, link: `${PAGES[r.source]}?open=${site ? r.id : r.projectId || ''}` };
+  await notify(r.source, { userName: r.sourceUser, ...(site ? { roles: ['Execution Head'] } : {}), ...n });
+  const p = site && r.projectId ? await ExecProject.findOne({ id: r.projectId }) : null;
+  if (p && p.engineerName && ![r.sourceUser, 'Unassigned'].includes(p.engineerName)) await notify('execution', { userName: p.engineerName, ...n });
+}
 
 async function raise(body, user, source) {
   const err = check(body, RULES, { labels: LABELS });

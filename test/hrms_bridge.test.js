@@ -17,7 +17,7 @@ const oid = (n) => n.toString(16).padStart(24, '0'), today = new Date(Date.now()
 const E = (n, firstName, more = {}) => ({ _id: oid(n), employeeId: `T${n}`, firstName, lastName: 'X', email: `t${n}@x.com`, username: `t${n}`, phone: '9840012345', status: 'Active', role: 'employee', joiningDate: '2025-01-01', salary: 30000, address: { city: 'Chennai', zipCode: '600001' }, department: { _id: oid(90), name: 'Sales' }, designation: { _id: oid(91), title: 'Clerk' }, password: '$2a$SECRET', bankAccount: 'SECRET', ...more });
 const emps = [E(1, 'Mala', { role: 'manager' }), E(2, 'Ravi', { assignedTo: 'Mala X' }), E(3, 'Solo', { salary: 0 })];
 const leave = (n, managerStatus, status = 'pending') => ({ _id: oid(n), employeeId: 'T2', kind: 'leave', leaveType: 'Casual Leave', startDate: '2026-08-05', endDate: '2026-08-06', managerStatus, status });
-let mode = 'up', seen = [];
+let mode = 'up', seen = [], claims = {};
 const server = http.createServer(async (req, res) => {
   let raw = ''; for await (const c of req) raw += c;
   const body = raw ? JSON.parse(raw) : {}, path = req.url.split('?')[0].replace('/api', ''), send = (s, j) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(j)); };
@@ -35,7 +35,9 @@ const server = http.createServer(async (req, res) => {
   if (path === '/designations') return send(200, { data: [{ _id: oid(91), title: 'Clerk', dept: 'Sales' }] });
   if (path === '/managers') return send(200, { data: [{ _id: oid(80), name: 'Mala X', email: 't1@x.com' }] });
   if (path === '/leave-requests') return send(200, { items: [leave(10, ''), leave(11, 'Approved'), leave(12, 'Rejected'), leave(13, 'Approved', 'approved')] });
-  if (path === '/allowances') return send(200, { petrol: [], travel: [{ _id: oid(20), employeeId: 'T2', amount: 500, managerStatus: 'Approved', status: 'pending' }] });
+  if (path === '/allowances') return send(200, { petrol: [], travel: [{ _id: oid(20), employeeId: 'T2', amount: 500, managerStatus: 'Approved', status: 'pending', ...claims[20] }, { _id: oid(21), employeeId: 'T2', amount: 500, managerStatus: 'Approved', status: 'pending', ...claims[21] }] });
+  // This server stores no lower amount for the second claim.
+  if (req.method === 'PATCH' && path.startsWith('/allowances/')) { if (path.endsWith(oid(20))) claims[20] = body; else claims[21] = { status: body.status }; return send(200, { success: true }); }
   if (path === '/attendance/mark-status') return send(200, { source: mode === 'local' ? 'local' : 'erm' });
   if (path === '/payroll/list') return send(200, { items: [] });
   if (path === '/payroll/commit-report') return send(200, { generated: 1, results: [{ name: 'Ravi X', ok: true }] });
@@ -104,6 +106,7 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
   ok('a decided request stays decided', (await decide('leave-requests', 13)).status === 409 && !writes().length);
   ok('after the manager HR decides', (await decide('leave-requests', 11)).status === 200 && writes()[0].body.status === 'approved' && writes()[0].body.reviewedBy === 'HR');
   ok('no more than was claimed', (await decide('allowances', 20, { approvedAmount: 501 })).status === 400 && (await decide('allowances', 20, { approvedAmount: 400 })).body.data.rejectedAmount === 100);
+  ok('says so when HRMS did not store the lower amount', /did not store the amount of 400/.test((await decide('allowances', 21, { approvedAmount: 400 })).body.warning));
 
   // ---- payroll
   const line = { employeeId: 'T2', raw: { days: 26, amount: 28000 } };

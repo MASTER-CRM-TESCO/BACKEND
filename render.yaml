@@ -27,3 +27,5 @@ services:
         sync: false                  # address of the original ERM's server (VITE_API_URL of the ERM website)
       - key: HRMS_API_URL
         sync: false                  # address of the original HRMS's server (VITE_API_URL of the HRMS website)
+      - key: LEAD_INTAKE_KEY
+        sync: false                  # optional: key for POST /api/sales/leads/intake (website and ad forms)

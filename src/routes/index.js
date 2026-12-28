@@ -32,6 +32,8 @@ router.use('/files', protect, filesRoutes);
 router.use('/notifications', protect, notificationsRoutes);
 router.use('/search', protect, searchRoutes);
 router.use('/overview', protect, overviewRoutes);
+// Opened with its own key instead of a user login; must come before the sales module.
+router.use('/sales/leads/intake', require('./intake.routes'));
 
 // Each module router is protected (valid JWT) + gated (user has access to that module).
 for (const [id, r] of Object.entries(moduleRouters)) {

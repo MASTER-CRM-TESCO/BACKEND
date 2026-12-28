@@ -9,6 +9,7 @@ const { handle, HttpError } = require('../../lib/crud');
 const { check } = require('../../lib/validate');
 const { ymd } = require('../../lib/dates');
 const A = require('../../lib/attendance');
+const { num } = require('../../lib/money');
 const V = require('../../lib/hrmsView');
 const hrms = require('../../lib/hrmsApi');
 const { parseReport, payslipOf } = require('../../lib/payrollReport');
@@ -432,7 +433,11 @@ for (const [path, [read, theirs]] of Object.entries(REQUESTS)) {
       Object.assign(body, { approvedAmount: paid, amountComment: comment });
     } else body.hrComment = comment || `Your request has been ${status}.`;
     await req.hrms(`${theirs}/${r._id}`, 'PATCH', body);
-    ok(res, { ...r, status, ...(path === 'allowances' ? { approvedAmount: body.approvedAmount, rejectedAmount: A.round2(r.amount - body.approvedAmount) } : {}) });
+    if (path !== 'allowances') return ok(res, { ...r, status });
+    // HRMS may keep its own amount, so the answer is what is stored there now.
+    const now = (await read(req)).find((x) => String(x._id) === String(r._id)), kept = now ? now.approvedAmount : body.approvedAmount;
+    const warning = status === 'approved' && num(kept) !== body.approvedAmount ? `The claim is approved, but HRMS did not store the amount of ${body.approvedAmount}. It shows ${num(kept) || r.amount}.` : undefined;
+    return res.json({ success: true, data: { ...r, status, approvedAmount: status === 'rejected' ? 0 : num(kept), rejectedAmount: A.round2(r.amount - num(kept)) }, ...(warning ? { warning } : {}) });
   }));
 }
 // HR may record a manager's answer on leave that the manager has not entered in ERM.

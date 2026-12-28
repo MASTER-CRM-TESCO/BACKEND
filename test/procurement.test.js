@@ -84,7 +84,7 @@ const login = async (e) => (await request(app).post('/api/auth/login').send({ em
   ok('order with payments cannot be deleted', (await D(pm, 'orders/PO-001')).status === 409);
   ok('after deleting the payment it can', (await D(admin, `vendor-payments/${pay.body.data.id}`)).status === 200 && (await D(pm, 'orders/PO-001')).status === 200 && (await G(pm, 'orders/PO-001')).status === 404);
 
-  ok('Purchase Manager cannot create or delete a project → 403', (await S(pm, 'projects', { name: 'X' })).status === 403 && (await D(pm, 'projects/PRJ-001')).status === 403);
+  ok('Purchase Manager cannot create a project → 403', (await S(pm, 'projects', { name: 'X' })).status === 403);
   ok('Purchase Manager does not see client prices', !('quotedPrice' in (await G(pm, 'projects')).body.data[0]) && !('quotedPrice' in (await U(pm, 'projects/PRJ-001', { budget: 600000 })).body.data) && (await U(pm, 'projects/PRJ-001', { quotedPrice: 1 })).status === 403);
   ok('project name must be new', (await S(admin, 'projects', { name: ' comfort ' })).status === 409);
   ok('payment terms must add up to 100%', (await S(admin, 'projects', { name: 'Y', paymentTerms: [{ term: 'a', percentage: 40 }] })).status === 400);
@@ -97,11 +97,11 @@ const login = async (e) => (await request(app).post('/api/auth/login').send({ em
   await U(admin, 'projects/PRJ-002', { name: 'Tower B' });
   ok('a new project name follows into orders and payments', (await G(pm, `orders/${split.po}`)).body.data.projects.includes('Tower B') && (await G(admin, 'projects/PRJ-002')).body.data.vendorPayments.length === 1 && (await G(admin, 'projects/PRJ-002')).body.data.client.project === 'Tower B');
   ok('changes are kept in the history', (await G(admin, 'projects/PRJ-002')).body.data.project.history.length === 2);
-  ok('project with orders cannot be deleted', (await D(admin, 'projects/PRJ-002')).status === 409);
+  ok('project with orders cannot be deleted', (await D(admin, 'projects/PRJ-002')).status === 409 && (await D(pm, 'projects/PRJ-002')).status === 409);
 
-  const rec = await S(admin, 'client-payments/PPM-001/receipts', { amount: 50000, date: '2026-12-24', method: 'Cheque' });
+  const rec = await S(admin, 'client-payments/PPM-001/receipts', { amount: 50000, date: '2026-12-24', method: 'Cheque', refNo: 'CHQ 77' });
   ok('receipt adds to what was collected before', rec.status === 201 && rec.body.data.received === 150000 && rec.body.data.status === 'Partial');
-  ok('the same receipt twice → 409', (await S(admin, 'client-payments/PPM-001/receipts', { amount: 50000, date: '2026-12-24' })).status === 409);
+  ok('the same receipt twice → 409', (await S(admin, 'client-payments/PPM-001/receipts', { amount: 50000, date: '2026-12-24', refNo: 'chq 77' })).status === 409);
   ok('full amount completes the order', (await S(admin, 'client-payments/PPM-001/receipts', { amount: 750000, date: '2026-12-25' })).body.data.condition === 'Completed');
   ok('deleting a receipt reopens it', (await D(admin, 'client-payments/PPM-001/receipts/2')).body.data.condition === 'Ongoing');
   ok('one client order per project', (await S(admin, 'client-payments', { project: 'Comfort', totalOrderValue: 5 })).status === 409);

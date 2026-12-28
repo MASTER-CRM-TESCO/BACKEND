@@ -250,7 +250,7 @@ crud(router, 'projects', Project, {
   idPrefix: 'PRJ', pad: 3, counterKey: 'procurement_projects', locked: ['history', 'handoverRef'],
   rules: { name: ['required'], status: [P.PROJECT_STATUS], budget: ['amount'], quotedPrice: ['amount'], creationDate: ['date'], dateOfOrder: ['date'], startDate: ['date'], tentativeCompletionDate: ['date'] }, labels: { name: 'Project name' },
   view: (d, req) => projectView(req, d),
-  can: { create: (req) => isAdmin(req.user), remove: (req) => isAdmin(req.user) },
+  can: { create: (req) => isAdmin(req.user) },
   guarded: { quotedPrice: (req) => isAdmin(req.user), paymentTerms: (req) => isAdmin(req.user) },
   before: {
     async create(b, req) { b.name = text(b.name); await freeName(b.name); projectInput(b); b.creationDate = b.creationDate || ymd(); b.history = [{ action: 'created', by: req.user.name, at: new Date(), changes: [] }]; },
@@ -335,7 +335,8 @@ async function vendorPayment(b, self) {
   const g = await oneOrder(b.po || ''), choices = [...new Set(g.items.map((i) => text(i.project)).filter(Boolean))], body = ledger(b);
   const project = choices.length > 1 ? choices.find((c) => same(c, b.project)) : choices[0] || '';
   if (project === undefined) throw new HttpError(400, 'Choose which project this payment is for.');
-  const twin = (await Payment.find({ po: g.po })).find((p) => (!self || p.id !== self.id) && num(p.amount) === body.amount && p.date === body.date && text(p.project) === project && same(p.refNo || '-', body.refNo || '-'));
+  // Two equal payments on one day are normal; the same reference number is not.
+  const twin = body.refNo && (await Payment.find({ po: g.po })).find((p) => (!self || p.id !== self.id) && num(p.amount) === body.amount && p.date === body.date && text(p.project) === project && same(p.refNo, body.refNo));
   if (twin) throw new HttpError(409, `This payment is already recorded as ${twin.id}.`);
   return { ...body, po: g.po, vid: g.vid, project };
 }
@@ -403,7 +404,7 @@ router.post('/client-payments/:id/receipts', handle(async (req, res) => {
   const r = await need(ClientOrder, req.params.id, 'id', 'Client order'), had = receiptsOf(r), body = ledger(req.body || {});
   // An amount collected before receipts were listed stays in the total.
   if (!had.length && num(r.collectionSoFar) > 0) had.push({ amount: num(r.collectionSoFar), date: '', method: '', refNo: '', remarks: 'Collected earlier' });
-  if (had.some((p) => num(p.amount) === body.amount && p.date === body.date && text(p.refNo) === body.refNo)) throw new HttpError(409, 'This receipt is already recorded.');
+  if (body.refNo && had.some((p) => num(p.amount) === body.amount && p.date === body.date && same(p.refNo, body.refNo))) throw new HttpError(409, 'This receipt is already recorded.');
   send(res, P.clientOrder(await save(ClientOrder, r, collected([...had, { ...body, by: req.user.name }], num(r.totalOrderValue)))), 201);
 }));
 router.delete('/client-payments/:id/receipts/:n', handle(async (req, res) => {
@@ -485,10 +486,16 @@ const tellSales = (h, title, message) => {
 };
 router.post('/handovers/:ref/accept', handle(async (req, res) => {
   const h = await pendingHandover(req), d = h.details || {}, all = await Project.find({});
+  const base = text(h.projectName) || text(h.clientName) || `Handover ${h.ref}`;
   let p = all.find((x) => x.handoverRef === h.ref);
   if (!p) {
+    // Procurement may already have added this job by hand; then the handover belongs to that project.
+    const own = all.find((x) => !x.handoverRef && same(x.name, base) && (!text(x.client) || same(x.client, h.clientName)));
+    if (own) p = await save(Project, own, { handoverRef: h.ref, leadRef: own.leadRef || h.leadId || h.ref, client: text(own.client) || h.clientName, history: [...(own.history || []), { action: 'updated', by: req.user.name, at: new Date(), changes: [], note: `Linked to Sales handover ${h.ref}` }] });
+  }
+  if (!p) {
     // Two orders can describe the same kind of job, so the handover number keeps the names apart.
-    const base = text(h.projectName) || text(h.clientName) || `Handover ${h.ref}`, name = all.some((x) => same(x.name, base)) ? `${base} (${h.ref})` : base;
+    const name = all.some((x) => same(x.name, base)) ? `${base} (${h.ref})` : base;
     p = await Project.create({
       id: await freeId(Project, 'procurement_projects', { idPrefix: 'PRJ', pad: 3 }), name, client: h.clientName, quotedPrice: num(h.value), status: 'Ongoing', creationDate: ymd(), handoverRef: h.ref, leadRef: h.leadId || h.ref,
       proposalRefNo: d.proposalRef, projectLocation: h.location, contactDetails: d.contact, billingName: d.billingName, mobileNumber: d.mobile, altMobile: d.altMobile, emailWhatsapp: d.emailWhatsapp, gstNumber: d.gst, siteAddress: d.siteAddress, billingAddress: d.billingAddress,
@@ -498,8 +505,8 @@ router.post('/handovers/:ref/accept', handle(async (req, res) => {
     });
   }
   await clientOrderFor(p, req.user.name);
-  const doc = await reviewed(h, req, 'accepted', `Project ${p.id} created`, { procProjectId: p.id, procRejectReason: '' });
-  tellSales(h, 'Handover accepted by Procurement', `${h.ref} · ${h.clientName || p.name}: project ${p.id} created.`);
+  const doc = await reviewed(h, req, 'accepted', `Project ${p.id} added to Projects`, { procProjectId: p.id, procRejectReason: '' });
+  tellSales(h, 'Handover accepted by Procurement', `${h.ref} · ${h.clientName || p.name}: project ${p.id} is in Procurement Projects.`);
   res.json({ success: true, data: doc, projectId: p.id });
 }));
 router.post('/handovers/:ref/reject', handle(async (req, res) => {

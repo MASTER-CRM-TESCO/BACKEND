@@ -15,4 +15,8 @@ function stageOf(status) {
 }
 const isUnassigned = (m) => !m || /unassigned/i.test(m);
 
-module.exports = { LEAD_STATUS, CLOSED, STAGES, APPT_STATUS, stageOf, isUnassigned };
+// An order, a payment plan or a payment moves its lead forward, never back.
+const LATE = ['ORDER CONFIRMED', 'PAYMENT COLLECTION', 'COMPLETED'];
+const movesOn = (from, to) => from !== to && (!LATE.includes(to) || LATE.indexOf(from) < LATE.indexOf(to));
+
+module.exports = { movesOn, LEAD_STATUS, CLOSED, STAGES, APPT_STATUS, stageOf, isUnassigned };

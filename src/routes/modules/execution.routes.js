@@ -183,13 +183,16 @@ router.delete('/projects/:id/tasks/:task', handle(async (req, res) => {
 
 // ---- Handovers from Sales ----
 const myHandovers = async (req) => (teamOnly(req) ? { ref: { $in: (await Project.find({ engineerName: req.user.name })).map((p) => p.handoverRef).filter(Boolean) } } : {});
-// Record a step on the handover and tell the salesperson.
-async function tellSales(ref, req, title, message, set = {}) {
+// Record a step on the handover, and mostly tell the salesperson too.
+async function logHandover(ref, req, title, message, set = {}) {
   const h = await Handover.findOne({ ref });
+  return h && save(Handover, h, { ...set, activity: [...(h.activity || []), { by: req.user.name, title, text: message, at: new Date() }] });
+}
+async function tellSales(ref, req, title, message, set = {}) {
+  const h = await logHandover(ref, req, title, message, set);
   if (!h) return null;
-  const doc = await save(Handover, h, { ...set, activity: [...(h.activity || []), { by: req.user.name, title, text: message, at: new Date() }] });
   notify('sales', { userName: h.salesManager || h.salespersonName, roles: ['Sales Head'], type: 'project', title: `${title} — ${ref}`, message, link: `/sales/order-confirmation?open=${ref}` });
-  return doc;
+  return h;
 }
 router.get('/handovers', handle(async (req, res) => send(res, await Handover.find(await myHandovers(req)).sort({ createdAt: -1 }).limit(2000))));
 router.get('/handovers/:id', handle(async (req, res) => send(res, await need(Handover, req, 'ref', await myHandovers(req), 'Handover'))));
@@ -247,9 +250,8 @@ router.post('/materials', handle(async (req, res) => {
 router.patch('/materials/:id', handle(async (req, res) => {
   const m = await need(Material, req, 'ref', await myMaterials(req), 'Request');
   const keys = Object.keys(req.body || {});
-  // The BOQ can be added later by whoever raised the request; the rest is for the Head to edit.
+  // The BOQ can be added later by anyone working on that site; the rest is for the Head to edit.
   if (keys.length === 1 && keys[0] === 'boq') {
-    if (!isHead(req) && m.requestedBy !== req.user.name) throw new HttpError(403, 'Only the requester can add a BOQ.');
     return send(res, await save(Material, m, materialInput(req.body, true)));
   }
   headOnly(req, 'edit a request'); waiting(m);
@@ -294,6 +296,7 @@ router.post('/daily-reports', handle(async (req, res) => {
     date: ymd(), todaysWork, tomorrowPlan: acts(b.tomorrowPlan), ...words, materialStatus: words.materialRequired ? b.materialStatus || 'Required' : '', status, photos,
   });
   if (status !== p.status) await save(Project, p, { status });
+  if (p.handoverRef) await logHandover(p.handoverRef, req, 'Daily update', `${r.date} — ${status}`);
   await Notification.deleteMany({ onceKey: `site-update:${p.id}:${r.date}` }); // the reminder is answered
   if (!isHead(req)) {
     const link = `/execution/daily-reports?open=${r.id}`;
@@ -330,7 +333,8 @@ crud(router, 'work-schedules', WorkSchedule, {
 });
 
 // ---- Design requests raised by Execution ----
-const myDesigns = (req) => ({ source: 'execution', ...(teamOnly(req) ? { sourceUser: req.user.name } : {}) });
+// Everyone in Execution follows all of them, whoever raised the request.
+const myDesigns = () => ({ source: 'execution' });
 router.get('/design-requests', handle(async (req, res) => send(res, await DesignRequest.find(myDesigns(req)).sort({ createdAt: -1 }).limit(2000))));
 router.get('/design-requests/:id/files', handle(async (req, res) => {
   const r = await need(DesignRequest, req, 'id', myDesigns(req), 'Request');
