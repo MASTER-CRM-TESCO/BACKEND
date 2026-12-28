@@ -7,6 +7,9 @@ const { handle, HttpError } = require('../lib/crud');
 const { sendReminders } = require('../lib/reminders');
 const { linked, portals, link, inModule } = require('../portals/core');
 const PortalRead = require('../models/master/PortalRead');
+const { asEmployee } = require('../lib/viewing');
+
+router.use('/:module', asEmployee());
 
 const view = (user) => (n) => ({
   _id: n._id, module: n.module, type: n.type, title: n.title, message: n.message, link: n.link,
@@ -28,7 +31,7 @@ const wanted = (req, modules) => {
 // A connected module shows the notifications of its original portal. Where that portal can only
 // mark all of them as read, a single one is remembered here for the person who opened it.
 const remote = (m) => linked(m) && portals[m].notifications;
-const readerOf = (m, L) => `${m}:${L.session.server || ''}:${L.session.id}`;
+const readerOf = (m, L) => `${m}:${L.session.home || L.session.server || ''}:${L.session.id}`;
 const fromPortal = (req, m) => inModule(req, m, async () => {
   const L = link(), p = portals[m];
   const [rows, own] = await Promise.all([p.notifications.list(L), PortalRead.findById(readerOf(m, L))]);

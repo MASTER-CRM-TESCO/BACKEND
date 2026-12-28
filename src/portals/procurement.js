@@ -6,7 +6,7 @@ const { handle, HttpError } = require('../lib/crud');
 const { num, inr } = require('../lib/money');
 const { ymd } = require('../lib/dates');
 const P = require('../lib/procurement');
-const { link, sendFile, fileHeaders, portals } = require('./core');
+const { link, linkFor, linked, sendFile, fileHeaders, portals } = require('./core');
 const { remoteModel, after } = require('./remoteModel');
 const { waiting, fileChanges } = require('./files');
 const { handoverOf, materialOf } = require('./handover');
@@ -271,9 +271,24 @@ const notifications = {
   },
 };
 
+// ---- Staff, for View Individual Accounts ----
+// The Procurement Portal has no list of its logins. They are managed in the Sales Head CRM, whose
+// server gives the list; it is asked as the person signed in to Sales, when there is one.
+const staff = {
+  head: isAdmin,
+  async list(L) {
+    const sales = portals.sales, server = 'SALES_HEAD_API_URL';
+    if (!sales || !sales.api.configured(server)) throw new HttpError(503, 'The logins of the Procurement Portal are kept in the Sales Head CRM, which is not connected to Master CRM yet.');
+    const S = linked('sales') ? await linkFor(L.req, 'sales').catch(() => null) : null;
+    const r = await sales.api.send('/purchase-managers', { base: server, token: S && S.session.server === server ? S.session.token : undefined });
+    if (r.status === 401 || r.status === 403) throw new HttpError(403, 'The logins of the Procurement Portal are kept in the Sales Head CRM. Sign in to the Sales module as Sales Head first.');
+    return sales.api.answer(r, 'GET', '/purchase-managers').map((u) => ({ _id: String(u.id || u._id), name: u.name, email: u.email, employeeId: u.employeeId || '', designation: u.designation || '', isActive: u.isActive !== false, role: ROLES[u.designation || 'Purchase Manager'] }));
+  },
+};
+
 const api = portalApi({ name: 'Procurement Portal', env: 'PROCUREMENT_API_URL', code: 'PROCUREMENT_LOGIN', records: 'the Procurement Portal' });
 module.exports = {
-  id: 'procurement', name: 'Procurement Portal', api, models, router, notifications, configured: () => api.configured(),
+  id: 'procurement', name: 'Procurement Portal', api, models, router, staff, notifications, configured: () => api.configured(),
   async login(b) {
     const r = await api.send('/auth/login', { method: 'POST', body: { email: text(b.userId), password: String(b.password) }, safe: true });
     return { token: (r.json || {}).token, r };

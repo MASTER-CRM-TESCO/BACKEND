@@ -413,7 +413,8 @@ const team = {
 const PLACE = { lead: 'lead-management', appointment: 'appointments', quotation: 'quotations', payment: 'payment-collection', project: 'order-confirmation', order: 'order-confirmation' };
 const whose = (L) => (isManager(L) ? `?recipient=${enc(L.session.name)}` : '');
 const notifications = {
-  list: async (L) => (await L.get(`/notifications${whose(L)}`)).notifications.map((n) => ({ _id: String(n._id), type: n.entityType || 'lead', title: n.title, message: n.message, link: `/sales/${PLACE[n.entityType] || 'notifications'}`, createdAt: n.eventAt || n.createdAt, isRead: !!n.isRead })),
+  // Each server has the notifications of its own role, so an employee's come from theirs.
+  list: async (L) => (await L.get(`/notifications${whose(L)}`, L.session.home).catch((e) => { throw e.status === 401 ? new HttpError(403, 'The Sales CRM shows these notifications only to the employee.') : e; })).notifications.map((n) => ({ _id: String(n._id), type: n.entityType || 'lead', title: n.title, message: n.message, link: `/sales/${PLACE[n.entityType] || 'notifications'}`, createdAt: n.eventAt || n.createdAt, isRead: !!n.isRead })),
   read: (L, id) => L.write('PATCH', `/notifications/${enc(id)}/read${whose(L)}`),
 };
 
@@ -421,6 +422,7 @@ const api = portalApi({ name: 'Sales CRM', env: HEAD, code: 'SALES_LOGIN', recor
 const sales = {
   id: 'sales', name: 'Sales CRM', api, models, router, team, notifications, roles: Object.keys(SERVERS),
   configured: () => Object.values(SERVERS).every((s) => api.configured(s)),
+  serverOf: (role) => SERVERS[role],
   // The token says which of the three servers it belongs to.
   parse(raw) { const [n, ...rest] = raw.split('|'), server = Object.values(SERVERS)[Number(n)]; if (!server || !rest.length) throw api.ended(); return { server, token: rest.join('|') }; },
   async login(b) {

@@ -70,6 +70,16 @@ function personIn(id, user, session) {
   };
 }
 
+// A head's link that answers as one member of the department, for View Individual Accounts: the
+// sign-in stays the head's, while name, role and rights are the member's. The person has no other
+// rights at all, and lib/viewing.js lets only reading through.
+function viewLink(L, person) {
+  const { portal } = L;
+  const session = { ...L.session, id: person.id, name: person.name, email: person.email, employeeId: person.employeeId, role: person.role, viewedBy: L.session, home: portal.serverOf && portal.serverOf(person.role) };
+  const member = { _id: person.id, email: '', employeeId: '', preferences: {}, rolesIn: () => [], canAccess: () => false };
+  return connect(portal, session, personIn(L.id, member, session), L.req);
+}
+
 const tokenOf = (req, id) => String(req.headers[`x-${id}-token`] || '').trim();
 // This person's link to a connected module, or null when they are not signed in there.
 async function linkFor(req, id) {
@@ -97,6 +107,7 @@ const enter = (id) => (req, res, next) => {
 // For pages that show several modules at once. Runs fn(user) as the right person in each module;
 // a connected module where nobody is signed in, or whose server is down, is left out.
 async function inModule(req, id, fn, missing = null) {
+  if (req.viewing && req.viewing.module === id) return req.viewing.run(() => fn(req.user));
   if (!linked(id)) return fn(req.user);
   try {
     const L = await linkFor(req, id);
@@ -151,4 +162,4 @@ async function viaDesign(req, id) {
   return D.raw(`/files/${encodeURIComponent(id)}`);
 }
 
-module.exports = { portals, linked, link, linkFor, identify, within, asService, enter, inModule, linkable, forget, sendFile, fileHeaders, viaDesign };
+module.exports = { portals, linked, link, linkFor, viewLink, identify, within, asService, enter, inModule, linkable, forget, sendFile, fileHeaders, viaDesign };

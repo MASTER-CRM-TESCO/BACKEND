@@ -19,7 +19,7 @@ const FILES = '/execution/original';
 // Two people with the same name are told apart by their login name. Only the Head may read the
 // list; a team member knows themselves, and the names that the portal writes into a record.
 async function people(L) {
-  if (!isHead(L)) return [{ id: L.session.id, label: L.session.name, role: 'engineer', active: true }];
+  if (!isHead(L) && !L.session.viewedBy) return [{ id: L.session.id, label: L.session.name, role: 'engineer', active: true }];
   const users = await L.get('/users'), count = new Map();
   users.forEach((u) => count.set(u.name, (count.get(u.name) || 0) + 1));
   return users.map((u) => ({ ...u, label: count.get(u.name) > 1 ? `${u.name} (${u.username})` : u.name }));
@@ -46,7 +46,8 @@ async function details(L, id) {
   return {
     ...projectOf(d.project, who), reports: d.reports.map((r) => reportOf(r, who)),
     comments: d.comments.map((c) => ({ by: who(c.authorId, c.authorName), role: c.authorRole === 'head' ? 'Head' : 'Team', text: c.text, reportId: c.reportId || '', at: c.createdAt })),
-    assignmentHistory: d.assignmentHistory.map((h) => ({ name: who(h.engineerId, h.engineerName), by: h.byName || '', at: h.at })),
+    // The portal shows this to the Head only.
+    assignmentHistory: L.session.viewedBy ? [] : d.assignmentHistory.map((h) => ({ name: who(h.engineerId, h.engineerName), by: h.byName || '', at: h.at })),
   };
 }
 const FIELDS = { projectName: 'name', clientName: 'client', location: 'location', scope: 'scope', instructions: 'instructions', startDate: 'startDate', dueDate: 'expectedDate', priority: 'priority', status: 'status' };
@@ -189,7 +190,7 @@ const models = {
   ExecWorkSchedule: remoteModel({
     async list(L) {
       const all = new Map(), add = (r) => { r.schedules.forEach((s) => all.set(s.id, s)); return r.schedules.length; }, who = await labels(L);
-      if (add(await L.get('/work-schedules')) >= 1000 && isHead(L)) for (const p of await L.get('/projects')) add(await L.get(`/work-schedules?projectId=${enc(p.id)}`));
+      if (add(await L.get('/work-schedules')) >= 1000 && (isHead(L) || L.session.viewedBy)) for (const p of await L.get('/projects')) add(await L.get(`/work-schedules?projectId=${enc(p.id)}`));
       return [...all.values()].map((s) => schedule(s, who));
     },
     create: async (L, d) => schedule((await L.write('POST', '/work-schedules', { projectId: d.projectId, assigneeId: await memberId(L, d.assignee), workDetails: d.workDetails, startDate: d.startDate, expectedCompletionDate: d.completionDate, instructions: d.instructions })).schedule, await labels(L)),
@@ -271,6 +272,8 @@ const place = (L, to) => {
 };
 const notifications = {
   async list(L) {
+    // The portal gives these to their owner only, also when a Head asks.
+    if (L.session.viewedBy) throw new HttpError(403, `The Execution Portal shows the alerts of ${L.session.name} only to ${L.session.name}. Sites, updates and tasks are all here.`);
     const [own, designs] = await Promise.all([L.get('/notifications'), L.get('/design-requests/notifications')]);
     return [
       ...own.items.map((n) => ({ _id: String(n.id), type: n.type, title: n.title, message: n.message, link: place(L, n.link), createdAt: n.createdAt, isRead: !!n.read })),

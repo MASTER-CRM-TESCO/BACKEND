@@ -3,6 +3,7 @@ const express = require('express');
 const loginLimiter = require('../middleware/loginLimiter');
 const { handle, HttpError } = require('../lib/crud');
 const { portals, linked, linkFor, identify, enter } = require('./core');
+const { VIEWABLE, asEmployee } = require('../lib/viewing');
 
 const { sales, handover } = require('./sales');
 for (const p of [require('./design'), require('./procurement'), require('./execution'), sales, handover]) portals[p.id] = p;
@@ -33,7 +34,7 @@ function signIn(id) {
 // The portal's own routes come first; whatever they do not answer goes to the module's routes,
 // which then read and write the portal's records through the models.
 const onlyLinked = (id, router) => (req, res, next) => (linked(id) ? router(req, res, next) : next());
-const mount = (id) => (portals[id] ? [signIn(id), enter(id), ...(portals[id].router ? [onlyLinked(id, portals[id].router)] : [])] : []);
+const mount = (id) => (portals[id] ? [signIn(id), enter(id), ...(VIEWABLE[id] ? [asEmployee(id)] : []), ...(portals[id].router ? [onlyLinked(id, portals[id].router)] : [])] : []);
 
 // The modules that work on an original portal, for the browser: it shows their sign-in first.
 const connected = () => Object.keys(portals).filter(linked);

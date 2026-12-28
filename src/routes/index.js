@@ -11,6 +11,7 @@ const filesRoutes = require('./files.routes');
 const notificationsRoutes = require('./notifications.routes');
 const searchRoutes = require('./search.routes');
 const overviewRoutes = require('./overview.routes');
+const accountsRoutes = require('./accounts.routes');
 
 const moduleRouters = {
   sales: require('./modules/sales.routes'),
@@ -34,6 +35,8 @@ router.use('/files', protect, filesRoutes);
 router.use('/notifications', protect, notificationsRoutes);
 router.use('/search', protect, searchRoutes);
 router.use('/overview', protect, overviewRoutes);
+// View Individual Accounts, for the Managing Directors only.
+router.use('/accounts', protect, accountsRoutes);
 // Opened with its own key instead of a user login; must come before the sales module.
 router.use('/sales/leads/intake', require('./intake.routes'));
 

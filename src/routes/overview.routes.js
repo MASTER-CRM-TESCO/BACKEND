@@ -1,7 +1,7 @@
 // Headline figures for the Home page cards and the module sidebars.
 const express = require('express');
 const router = express.Router();
-const { handle } = require('../lib/crud');
+const { handle, HttpError } = require('../lib/crud');
 const { isDelayed } = require('../lib/execution');
 const { only } = require('../lib/access');
 const P = require('../lib/procurement');
@@ -9,6 +9,7 @@ const { MODULE_IDS } = require('../config/modules');
 const { ymd } = require('../lib/dates');
 const { num, inr } = require('../lib/money');
 const { inModule } = require('../portals/core');
+const { asEmployee } = require('../lib/viewing');
 const Notification = require('../models/master/Notification');
 const M = (m, n) => require(`../models/${m}/${n}`);
 
@@ -70,6 +71,13 @@ router.get('/', handle(async (req, res) => {
   const open = Object.keys(STATS).filter((m) => req.user.canAccess(m));
   const stats = await Promise.all(open.map((m) => inModule(req, m, STATS[m])));
   res.json({ success: true, data: { modules: Object.fromEntries(open.flatMap((m, i) => (stats[i] ? [[m, stats[i]]] : []))), company: req.user.isSuperAdmin ? await company(req) : null } });
+}));
+
+// The figures of one module for the employee whose account is being viewed.
+router.get('/:module', asEmployee(), handle(async (req, res) => {
+  const m = req.params.module;
+  if (!Object.hasOwn(STATS, m) || !req.user.canAccess(m)) throw new HttpError(403, `No access to the ${m} module.`);
+  res.json({ success: true, data: await inModule(req, m, STATS[m]) });
 }));
 
 module.exports = router;
