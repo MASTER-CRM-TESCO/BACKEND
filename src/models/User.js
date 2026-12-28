@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-const { isValidAccess, MODULE_IDS, currentRole, moduleOfRole } = require('../config/modules');
+const { isValidAccess, MODULE_IDS, MD_ROLE, currentRole, moduleOfRole } = require('../config/modules');
 
 // One grant = access to a single module under a single role.
 // A person can hold several grants (e.g. Sales Coordinator + Sales Manager,
@@ -79,6 +79,7 @@ userSchema.methods.rolesIn = function (moduleId) {
 
 // May this account sign in under the chosen login role? Everyone has their own ERM.
 userSchema.methods.canSignInAs = function (role) {
+  if (role === MD_ROLE) return this.isSuperAdmin;
   const moduleId = moduleOfRole(role);
   return !!moduleId && (moduleId === 'erm' || this.canAccess(moduleId, role));
 };

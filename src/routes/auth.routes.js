@@ -75,9 +75,16 @@ router.patch('/profile', protect, async (req, res) => {
   }
 });
 
+// Settings belongs to the Managing Directors. Others may only switch the browser alerts, which
+// HR does on the settings page of HRMS.
+const OPEN_PREFERENCES = ['browserAlerts'];
+
 // PATCH /api/auth/preferences  — Body: { key: true/false or a short text, … }
 router.patch('/preferences', protect, async (req, res) => {
   try {
+    if (!req.user.isSuperAdmin && Object.keys(req.body || {}).some((k) => !OPEN_PREFERENCES.includes(k))) {
+      return res.status(403).json({ success: false, message: 'Only a Managing Director can change settings.' });
+    }
     const next = { ...(req.user.preferences || {}) };
     for (const [k, v] of Object.entries(req.body || {})) {
       if (/^[a-zA-Z]{2,40}$/.test(k) && (typeof v === 'boolean' || (typeof v === 'string' && v.length <= 60))) next[k] = v;

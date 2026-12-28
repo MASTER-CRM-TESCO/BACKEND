@@ -40,6 +40,9 @@ const MODULES = {
 
 const MODULE_IDS = Object.keys(MODULES);
 
+// The login role of the MD accounts (User.isSuperAdmin). It belongs to no single module.
+const MD_ROLE = 'Managing Director';
+
 // Role names used before December 2026. Accounts and notifications saved with them keep working.
 const FORMER_ROLES = {
   hrms: { 'HR Manager': 'HR Admin' },
@@ -58,4 +61,4 @@ function isValidAccess(moduleId, role) {
   return !!m && m.roles.includes(role);
 }
 
-module.exports = { MODULES, MODULE_IDS, isValidAccess, currentRole, formerNames, moduleOfRole };
+module.exports = { MODULES, MODULE_IDS, MD_ROLE, isValidAccess, currentRole, formerNames, moduleOfRole };

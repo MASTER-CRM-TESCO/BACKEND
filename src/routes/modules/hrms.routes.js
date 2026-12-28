@@ -530,7 +530,9 @@ const STATE = { office: 'active', travelling: 'active', active: 'active', idle: 
 const GROUP = { office: 'office', travelling: 'active', active: 'active' };
 async function live(req) {
   const r = await req.hrms('/live-tracking');
-  return { office: r.office ? { lat: r.office.lat, lng: r.office.lng, radius: r.office.radiusM } : A.OFFICE, people: list(r).map((p) => ({ employeeId: p.employeeId, name: p.name, role: p.role, department: p.dept || '', group: GROUP[p.status] || 'offline', located: p.status !== 'idle', state: STATE[p.status] || 'offline', place: p.site || 'Last known location', lat: p.lat ?? null, lng: p.lng ?? null, at: p.lastSeen, checkIn: p.checkInAt })) };
+  return { office: r.office ? { lat: r.office.lat, lng: r.office.lng, radius: r.office.radiusM } : A.OFFICE, people: list(r).map((p) => ({ employeeId: p.employeeId, name: p.name, role: p.role, department: p.dept || '', group: GROUP[p.status] || 'offline', located: p.status !== 'idle', state: STATE[p.status] || 'offline', place: p.site || 'Last known location', lat: p.lat ?? null, lng: p.lng ?? null, at: p.lastSeen, checkIn: p.checkInAt,
+    // Today's path, which the original sends for people on the move.
+    route: Array.isArray(p.route) && p.route.length > 1 ? p.route.filter((x) => x.lat != null && x.lng != null).map((x) => ({ lat: x.lat, lng: x.lng })) : null })) };
 }
 router.get('/live-tracking', handle(async (req, res) => ok(res, await live(req))));
 
