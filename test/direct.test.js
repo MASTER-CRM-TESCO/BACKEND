@@ -30,6 +30,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 const app = require('../src/app');
+const { signToken } = require('../src/middleware/auth');
 let pass = 0, fail = 0;
 const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { console.log('  ✗', n); fail++; } };
 const setMd = (o) => { for (const k of Object.keys(process.env)) if (/^MD_/.test(k)) delete process.env[k]; Object.assign(process.env, o); };
@@ -41,7 +42,7 @@ const setMd = (o) => { for (const k of Object.keys(process.env)) if (/^MD_/.test
   for (const [name, email, md, access] of [['Vimal', 'vimal@x.com', true, []], ['Other MD', 'other@x.com', true, []], ['Asha', 'asha@x.com', false, [{ module: 'design', role: 'Design Head' }]], ['Sam', 'sam@x.com', false, [{ module: 'sales', role: 'Sales Head' }]]]) {
     const u = new User({ name, email, password: 'x', access, isSuperAdmin: md }); u.password = hash; u.isActive = true; users.push(u);
   }
-  const as = async (email) => { const r = (await request(app).post('/api/auth/login').send({ email, password: 'x' })).body; return { user: r.user, get: (p, h = {}) => request(app).get(`/api${p}`).set({ Authorization: `Bearer ${r.token}`, ...h }) }; };
+  const as = async (email) => { const u = users.find((x) => x.email === email), r = { token: signToken(u), user: u.toSafeJSON() }; return { user: r.user, get: (p, h = {}) => request(app).get(`/api${p}`).set({ Authorization: `Bearer ${r.token}`, ...h }) }; };
 
   setMd({});
   let md = await as('vimal@x.com');

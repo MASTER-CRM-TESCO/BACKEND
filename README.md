@@ -44,6 +44,15 @@ to the servers of those portals. People then sign in to each module with the log
 have there, and everything is read from and saved to that portal through its own API, as that
 person. Nothing is copied, no password is kept, and no database of a portal is opened.
 
+**The main login.** People sign in to Master CRM with the email (or username, or Employee ID) and
+password of their own portal. `src/lib/portalLogin.js` asks the connected portals, HRMS and ERM; the
+account that accepts the password decides the role and the module that opens. Passwords are passed on
+and never stored, and no Master CRM account is made: `master_portal_people` only remembers which
+portals took a login, so the next sign-in is quicker. The session ends when that portal no longer
+accepts the person (checked once a minute). Passwords of Master CRM accounts work for Managing
+Directors, and for others only while a module of theirs is not connected.
+Execution and the Sales Portal take 20 sign-ins in 15 minutes from this server, so they are asked last.
+
 A Managing Director signs in to Master CRM only. `src/lib/direct.js` signs this server in to each
 portal with the logins set in `MD_…` (see `.env.example`), for accounts that the database says are
 Managing Directors. Neither the logins nor the portals' tokens reach the browser. What an MD changes
@@ -62,19 +71,32 @@ is written to `master_md_activity` under their own account.
 - `npm run check:portals` signs in with logins you type and compares the number of records in each
   portal with what Master CRM shows. It only reads.
 
+## Employees (Settings > User & Role Management)
+A Managing Director adds employees with their department and role (`src/routes/users.routes.js`).
+A department opens only when the portal confirms the login **and** the role there is the one given
+here (`src/lib/employees.js`), and this is checked again on every request. Portal passwords are
+checked when entered and never stored; Managing Directors and people of a department without a portal
+have a hashed Master CRM password. Nothing here changes an account in an original portal. Collections:
+`master_users`, `master_user_log` (audit log) and `master_settings`.
+
 ## API (foundation)
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/health` | — | liveness |
 | GET | `/api/modules` | — | module + role catalog (for the home grid) |
-| POST | `/api/auth/login` | — | `{ email\|employeeId, password, role? }` → `{ token, home, user }` |
-| POST | `/api/auth/logout` | JWT | audit hook |
+| POST | `/api/auth/login` | — | `{ email\|employeeId, password }` → `{ token, home, user, sessions }` |
+| POST | `/api/auth/logout` | JWT | ends the session on the server |
 | GET | `/api/auth/me` | JWT | current user (+ allowed `modules`) |
 | PATCH | `/api/auth/profile` | JWT | update name/phone/designation/department |
 | POST | `/api/auth/change-password` | JWT | `{ currentPassword, newPassword }` |
 | GET | `/api/users?module=` | MD | list users |
-| POST | `/api/users` | MD | create user + grants |
-| PATCH | `/api/users/:id` | MD | update user / grants / active |
+| POST | `/api/users` | MD | add an employee; a portal login is checked with the portal |
+| PATCH | `/api/users/:id` | MD | details, department, role, access |
+| POST | `/api/users/:id/password` | MD | new Master CRM password (accounts that have one) |
+| POST | `/api/users/:id/check` | MD | reset a portal login, checked now or at the next login |
+| GET | `/api/users/people` | MD | who logged in without having been added |
+| GET, PUT | `/api/users/entry` | MD | `{ registeredOnly }`: may only added employees log in |
+| GET | `/api/users/log` | MD | audit log of accounts, roles and access |
 | GET | `/api/:module/context` | JWT + module | user's roles in the module |
 | GET | `/api/:module/health` | JWT + module | module liveness |
 

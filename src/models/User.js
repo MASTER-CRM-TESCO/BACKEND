@@ -16,13 +16,20 @@ const accessSchema = new mongoose.Schema(
 const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    // Not everyone has a company email; those people sign in with a username or employee ID.
+    email: { type: String, lowercase: true, trim: true, set: (v) => v || undefined },
+    username: { type: String, unique: true, sparse: true, lowercase: true, trim: true, set: (v) => v || undefined },
     employeeId: { type: String, unique: true, sparse: true, trim: true },
     phone: { type: String, trim: true },
     designation: { type: String, trim: true },
     department: { type: String, trim: true },
 
-    password: { type: String, required: true, minlength: 6, select: false },
+    // Only for accounts that sign in with a password of Master CRM itself. People of a connected
+    // portal have none: their portal checks it (lib/portalLogin.js).
+    password: { type: String, minlength: 6, select: false },
+    // The portal accounts that were confirmed as this person's: door (see lib/portalLogin.js) and id.
+    portal: { type: [{ _id: false, door: String, id: String, at: Date }], default: [] },
+    sessionsFrom: { type: Date }, // logins from before are not accepted any more
 
     // Central access control:
     // - isSuperAdmin: the MD accounts — full access to every module.
@@ -37,6 +44,9 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+userSchema.index({ email: 1 }, { unique: true, name: 'email_when_set', partialFilterExpression: { email: { $type: 'string' } } });
+// One portal account belongs to one employee.
+userSchema.index({ 'portal.door': 1, 'portal.id': 1 }, { unique: true, name: 'portal_account', partialFilterExpression: { 'portal.id': { $exists: true } } });
 
 // Accounts saved under a former role name get the current one when they are read,
 // and it is stored the next time the account is saved (at the latest at the next login).
@@ -48,7 +58,7 @@ userSchema.post('init', function () {
 
 // Hash password on create/change.
 userSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
+  if (!this.isModified('password') || !this.password) return next();
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);
   this.passwordSetAt = new Date();
@@ -56,7 +66,7 @@ userSchema.pre('save', async function (next) {
 });
 
 userSchema.methods.comparePassword = function (candidate) {
-  return bcrypt.compare(candidate, this.password);
+  return this.password ? bcrypt.compare(candidate, this.password) : Promise.resolve(false);
 };
 
 // Does this user have access to a module (optionally under a specific role)?
@@ -97,7 +107,8 @@ userSchema.methods.toSafeJSON = function () {
   return {
     id: this._id,
     name: this.name,
-    email: this.email,
+    email: this.email || '',
+    username: this.username || this.email || '',
     employeeId: this.employeeId,
     phone: this.phone,
     designation: this.designation,
@@ -126,4 +137,16 @@ userSchema.pre('validate', function (next) {
 
 // Explicit collection name: the database is shared with other Tesco applications, so
 // Master CRM must never use (or index) a generic `users` collection.
-module.exports = mongoose.model('User', userSchema, 'master_users');
+const User = mongoose.model('User', userSchema, 'master_users');
+
+// The first version had an index that allows only one account without an email. It is replaced by
+// email_when_set. Only this collection of Master CRM is touched.
+User.replaceOldIndex = async function () {
+  try {
+    await User.init();
+    const names = (await User.collection.indexes()).map((i) => i.name);
+    if (names.includes('email_1') && names.includes('email_when_set')) await User.collection.dropIndex('email_1');
+  } catch (e) { console.error('[DB] indexes of master_users:', e.message); }
+};
+
+module.exports = User;

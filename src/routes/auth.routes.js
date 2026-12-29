@@ -1,59 +1,65 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
-const { protect, signToken } = require('../middleware/auth');
-const loginLimiter = require('../middleware/loginLimiter');
-const { assertNameFree, renameEverywhere, assertAccount } = require('../lib/accounts');
-const { fail } = require('../lib/crud');
+const { protect, signToken, endSession } = require('../middleware/auth');
+const { mainLimiter, addressLimiter } = require('../middleware/loginLimiter');
+const portalLogin = require('../lib/portalLogin');
+const { assertLoginFree, assertNameFree, renameEverywhere, assertAccount } = require('../lib/accounts');
+const { fail, handle, HttpError } = require('../lib/crud');
 
 // POST /api/auth/login  — Body: { email (or employeeId), password, role? }
-// A chosen role must be one the account holds; it never grants anything.
-router.post('/login', loginLimiter, async (req, res) => {
-  try {
-    const { email, password, role } = req.body || {};
-    if (!email || !password) {
-      return res.status(400).json({ success: false, message: 'Please provide email/ID and password.' });
-    }
-    const identifier = String(email).trim();
-    const user = await User.findOne({
-      $or: [{ email: identifier.toLowerCase() }, { employeeId: identifier }],
-    }).select('+password');
+// Managing Directors have their account in Master CRM. Everyone else uses the login they have in
+// their Tesco portal, which decides who they are and what they may open (lib/portalLogin.js).
+// `role` is only looked at for accounts of Master CRM: it must be one they hold and grants nothing.
+router.post('/login', addressLimiter, mainLimiter, handle(async (req, res) => {
+  const { email, password, role } = req.body || {};
+  if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) throw new HttpError(400, 'Please provide email/ID and password.');
+  const identifier = email.trim();
+  const user = await User.findOne({ $or: [{ email: identifier.toLowerCase() }, { employeeId: identifier }, { username: identifier.toLowerCase() }] }).select('+password');
+  const right = !!user && await user.comparePassword(password);
 
-    if (!user || !(await user.comparePassword(password))) {
-      return res.status(401).json({ success: false, message: 'Invalid credentials.' });
-    }
-    if (!user.isActive) {
-      return res.status(403).json({ success: false, message: 'Account is deactivated. Contact admin.' });
-    }
-
+  if (user && right && portalLogin.needsOwnPassword(user)) {
+    if (!user.isActive) throw new HttpError(403, 'Account is deactivated. Contact admin.');
     if (role && !user.canSignInAs(role)) {
       const held = [...new Set([...user.access.map((g) => g.role), 'ERM'])].join(' or ');
-      return res.status(403).json({ success: false, message: `This account does not have the ${String(role).slice(0, 40)} role. Choose ${held} to sign in.` });
+      throw new HttpError(403, `This account does not have the ${String(role).slice(0, 40)} role. Choose ${held} to sign in.`);
     }
-
     user.lastLoginAt = new Date();
     await user.save({ validateBeforeSave: false });
-
-    const token = signToken(user);
-    return res.json({ success: true, message: 'Login successful', token, home: user.homeModule(role), user: user.toSafeJSON() });
-  } catch (err) {
-    console.error('Login error:', err);
-    return res.status(500).json({ success: false, message: 'Server error during login.' });
+    return res.json({ success: true, message: 'Login successful', token: signToken(user), home: user.homeModule(role), user: user.toSafeJSON() });
   }
-});
+  // The email of a Managing Director opens with that account's own password or not at all, so a
+  // portal account made with the same email leads nowhere.
+  if (user && user.isSuperAdmin) throw new HttpError(401, 'Invalid credentials.');
 
-// POST /api/auth/logout  (stateless JWT — client drops token; hook for audit)
-router.post('/logout', protect, (req, res) => {
-  return res.json({ success: true, message: 'Logged out successfully.' });
-});
+  let r;
+  try { r = await portalLogin.signIn(identifier, password, user); } catch (e) {
+    if (right && [401, 429].includes(e.status)) throw new HttpError(401, `Master CRM now uses your existing portal login. Sign in with your ${portalLogin.portalNames(user)} password.`);
+    throw e;
+  }
+  if (!r) throw new HttpError(401, 'Invalid credentials.');
+  const session = { user: r.user, via: r.via, account: r.account, grants: r.grants, more: r.more };
+  const me = new portalLogin.PortalUser(r.person, session);
+  return res.json({ success: true, message: 'Login successful', token: signToken(me, session), home: me.homeModule(), user: me.toSafeJSON(), sessions: r.sessions, ...(r.unchecked.length ? { unchecked: r.unchecked } : {}) });
+}));
+
+// POST /api/auth/logout  — the token is not accepted afterwards
+router.post('/logout', protect, handle(async (req, res) => {
+  await endSession(req.session);
+  if (req.user.via) portalLogin.leave(req.user, req);
+  res.json({ success: true, message: 'Logged out successfully.' });
+}));
 
 // GET /api/auth/me
 router.get('/me', protect, (req, res) => {
   return res.json({ success: true, user: req.user.toSafeJSON() });
 });
 
+// Name, email and password of a portal login are changed in that portal.
+const ownAccount = (req, res, next) => (req.user.via ? res.status(403).json({ success: false, message: `Your login belongs to ${req.user.toSafeJSON().viaName}. Change your details and password there.` }) : next());
+
 // PATCH /api/auth/profile  — Body: { name?, email?, phone?, designation?, department? }
-router.patch('/profile', protect, async (req, res) => {
+router.patch('/profile', protect, ownAccount, async (req, res) => {
   try {
     const { name, email, phone, designation, department } = req.body || {};
     assertAccount({ ...(name === undefined ? {} : { name }), ...(email === undefined ? {} : { email }) }, true);
@@ -62,6 +68,7 @@ router.patch('/profile', protect, async (req, res) => {
       await assertNameFree(name, req.user._id);
       req.user.name = name.trim();
     }
+    if (typeof email === 'string') await assertLoginFree({ email }, req.user._id);
     if (typeof email === 'string') req.user.email = email.trim();
     if (typeof phone === 'string') req.user.phone = phone.trim();
     if (typeof designation === 'string') req.user.designation = designation.trim();
@@ -99,7 +106,7 @@ router.patch('/preferences', protect, async (req, res) => {
 });
 
 // POST /api/auth/change-password  — Body: { currentPassword, newPassword }
-router.post('/change-password', protect, async (req, res) => {
+router.post('/change-password', protect, ownAccount, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body || {};
     if (!currentPassword || !newPassword) {

@@ -30,4 +30,11 @@ async function login(userId, password) {
 // A Managing Director with an ERM account of their own is signed in to it by this server.
 direct.register('erm', { name: 'ERM', configured: () => configured(), login: async (b) => (await login(b.userId, b.password)).token });
 
-module.exports = { call, login };
+// Who the signed-in employee is, and whether the ERM gives them Manager Access.
+const nameOf = (u) => (u && ([u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.name)) || '';
+async function session(as) {
+  const [p, m] = await Promise.all([as('/profile'), as('/manager/me')]);
+  return { user: { employeeId: p.employeeId || '', name: nameOf(p), email: p.email || '', designation: p.designation || '' }, isManager: !!m.isManager, teamSize: m.teamSize || 0 };
+}
+
+module.exports = { call, login, session, nameOf, configured: () => configured() };

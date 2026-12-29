@@ -5,6 +5,7 @@ const { handle, HttpError } = require('../lib/crud');
 const { portals, linked, linkFor, identify, enter } = require('./core');
 const { VIEWABLE, asEmployee } = require('../lib/viewing');
 const direct = require('../lib/direct');
+const { assertMayUse } = require('../lib/employees');
 
 const { sales, handover } = require('./sales');
 for (const p of [require('./design'), require('./procurement'), require('./execution'), sales, handover]) portals[p.id] = p;
@@ -31,7 +32,9 @@ function signIn(id) {
     need();
     const { token, r } = await p.login(req.body);
     if (!token) { p.api.answer(r, 'POST', '/login'); throw new HttpError(502, `${p.name} did not return a valid sign-in.`); }
-    res.json({ success: true, data: { token, ...view(p, await identify(id, token)) } });
+    const who = await identify(id, token);
+    await assertMayUse(id === 'handover' ? 'sales' : id, id === 'handover' ? { ...who, role: '' } : who, id === 'sales' ? ['sales-head', 'sales-manager', 'sales-coordinator'] : [id]);
+    res.json({ success: true, data: { token, ...view(p, who) } });
   }));
   if (p.forgot) for (const [name, run] of Object.entries(p.forgot)) router.post(`/forgot/${name}`, ...(name === 'send' ? [] : [guessLimiter]), handle(async (req, res) => { need(); res.json({ success: true, data: await run(req.body || {}) }); }));
   router.get('/session', handle(async (req, res) => {

@@ -4,6 +4,7 @@
 // Only the calls listed here are passed on.
 const express = require('express');
 const router = express.Router();
+const { assertMayUse } = require('../../lib/employees');
 const loginLimiter = require('../../middleware/loginLimiter');
 const { handle, HttpError } = require('../../lib/crud');
 const { check } = require('../../lib/validate');
@@ -21,12 +22,14 @@ const cap = (s) => String(s || '').charAt(0).toUpperCase() + String(s || '').sli
 const id = (req) => { if (!/^[a-f0-9]{24}$/i.test(req.params.id)) throw new HttpError(404, 'Request not found.'); return req.params.id; };
 // The mobile app has saved some dates as DD/MM/YYYY.
 const iso = (v) => { const s = String(v || ''), m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s.slice(0, 10); };
-const nameOf = (u) => (u && ([u.firstName, u.lastName].filter(Boolean).join(' ').trim() || u.name)) || '';
+const { session, nameOf } = erm;
 
 const passwordOnly = (req, res, next) => (req.body && req.body.userId && req.body.password ? next() : res.status(400).json({ success: false, message: 'Enter your Employee ID and password.' }));
 router.post('/login', passwordOnly, loginLimiter, handle(async (req, res) => {
   const { token } = await erm.login(req.body.userId, req.body.password);
-  ok(res, { token, ...(await session((path, o) => erm.call(token, path, o))) });
+  const s = await session((path, o) => erm.call(token, path, o));
+  await assertMayUse('erm', { email: s.user.email });
+  ok(res, { token, ...s });
 }));
 
 // Everything below speaks to the original ERM as the signed-in employee.
@@ -37,10 +40,6 @@ router.use((req, res, next) => {
   next();
 });
 
-async function session(call) {
-  const [p, m] = await Promise.all([call('/profile'), call('/manager/me')]);
-  return { user: { employeeId: p.employeeId || '', name: nameOf(p), email: p.email || '', designation: p.designation || '' }, isManager: !!m.isManager, teamSize: m.teamSize || 0 };
-}
 router.get('/session', handle(async (req, res) => ok(res, await session(req.erm))));
 
 // ---------------------------------------------------------------- attendance

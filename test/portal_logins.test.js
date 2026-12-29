@@ -21,6 +21,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 const app = require('../src/app');
+const { signToken } = require('../src/middleware/auth');
 let pass = 0, fail = 0;
 const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { console.log('  ✗', n); fail++; } };
 
@@ -30,7 +31,7 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
   for (const k of ['PROCUREMENT_API_URL', 'SALES_COORDINATOR_API_URL', 'SALES_MANAGER_API_URL', 'SALES_HEAD_API_URL', 'HRMS_API_URL', 'ERM_API_URL']) process.env[k] = url;
   const hash = await bcrypt.hash('x', 4);
   const u = new User({ name: 'Asha', email: 'asha@x.com', password: 'x', access: ['procurement', 'sales', 'hrms'].map((module) => ({ module, role: { procurement: 'Purchase Manager', sales: 'Sales Manager', hrms: 'HR Admin' }[module] })) }); u.password = hash; u.isActive = true; users.push(u);
-  const { token } = (await request(app).post('/api/auth/login').send({ email: 'asha@x.com', password: 'x' })).body;
+  const token = signToken(u);
   const post = (path, body) => request(app).post(`/api${path}`).set({ Authorization: `Bearer ${token}` }).send(body);
 
   // Procurement

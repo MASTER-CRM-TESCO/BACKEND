@@ -1,7 +1,10 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const mongoose = require('mongoose');
+const EndedSession = require('../models/master/EndedSession');
 const mdActivity = require('./mdActivity');
+const { ended } = require('../lib/employees');
 
 // Without JWT_SECRET a random key is used, so logins end whenever the server restarts.
 // Never fall back to a fixed key: this code is public, and anyone could sign a login with it.
@@ -15,8 +18,14 @@ const JWT_SECRET = () => {
   return fallback;
 };
 
-const signToken = (user) =>
-  jwt.sign({ id: user._id }, JWT_SECRET(), { expiresIn: process.env.JWT_EXPIRES_IN || '1d' });
+// `session` is added for people who signed in with the login of a portal (lib/portalLogin.js).
+const signToken = (user, session) =>
+  jwt.sign({ id: user._id, jti: crypto.randomUUID(), at: Date.now(), ...(session ? { session } : {}) }, JWT_SECRET(), { expiresIn: process.env.JWT_EXPIRES_IN || '1d' });
+
+// Logging out ends the session here too, not only in the browser. (Tests run without a database.)
+const stored = () => mongoose.connection.readyState === 1;
+const wasEnded = async (jti) => !!jti && stored() && !!(await EndedSession.exists({ _id: jti }));
+const endSession = async ({ jti, exp }) => { if (jti && stored()) await EndedSession.updateOne({ _id: jti }, { until: new Date(exp * 1000) }, { upsert: true }); };
 
 // Verifies "Authorization: Bearer <token>" and attaches req.user.
 const protect = async (req, res, next) => {
@@ -27,11 +36,15 @@ const protect = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'Not authenticated. Please login.' });
     }
     const decoded = jwt.verify(token, JWT_SECRET());
-    const user = await User.findById(decoded.id);
+    if (await wasEnded(decoded.jti)) throw new Error('ended');
+    const user = decoded.session ? await require('../lib/portalLogin').userOf({ ...decoded.session, id: decoded.id, at: decoded.at || decoded.iat * 1000 }, req) : await User.findById(decoded.id);
     if (!user || !user.isActive) {
       return res.status(401).json({ success: false, message: 'User no longer exists or is deactivated.' });
     }
+    // A reset login or changed access ends the sign-ins from before.
+    if (!decoded.session && ended(user, decoded.at || decoded.iat * 1000)) throw new Error('ended');
     req.user = user;
+    req.session = decoded;
   } catch (err) {
     return res.status(401).json({ success: false, message: 'Session expired or invalid. Please login again.' });
   }
@@ -58,4 +71,4 @@ const requireRole = (moduleId, ...roles) => (req, res, next) => {
   next();
 };
 
-module.exports = { protect, requireModule, requireRole, signToken };
+module.exports = { protect, requireModule, requireRole, signToken, endSession };

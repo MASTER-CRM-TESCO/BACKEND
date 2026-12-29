@@ -12,6 +12,7 @@ const connectDB = async (uri) => {
     // A small pool leaves the shared cluster's connections to the other applications.
     const conn = await mongoose.connect(mongoUri, { maxPoolSize: 10 });
     console.log(`[DB] MongoDB connected: ${conn.connection.host}/${conn.connection.name}`);
+    await require('../models/User').replaceOldIndex();
     return conn;
   } catch (err) {
     console.error(`[DB] connection error: ${err.message}`);

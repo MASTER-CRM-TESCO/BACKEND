@@ -52,6 +52,11 @@ connects the two. ~20 minutes.
 | `MAX_STORAGE_MB` | optional, total space for uploads (2048 when not set) |
 | `SEED_PASSWORD` | optional, only used by `npm run seed` |
 
+Managing Directors add employees in Settings > User & Role Management. Nothing has to be set here for it.
+
+People sign in to Master CRM with the login of their own portal. A portal whose address is missing here
+cannot check anybody, so its people cannot sign in that way.
+
 Do **not** set `PORT` — Render provides it automatically and the server reads `process.env.PORT`.
 
 Click **Save, rebuild, deploy**. When it's live you'll get a URL like

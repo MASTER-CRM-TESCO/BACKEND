@@ -73,4 +73,4 @@ const forget = (token) => { if (token) known.delete(keyOf(token)); };
 // The HR account that this server uses for the Managing Directors.
 direct.register('hrms', { name: 'HRMS', configured: () => configured(), login: async (b) => (await login(b.userId, b.password)).token });
 
-module.exports = { account, call, login, signedIn, sendOtp, verifyOtp, resetPassword, changePassword, forget };
+module.exports = { configured: () => configured(), account, call, login, signedIn, sendOtp, verifyOtp, resetPassword, changePassword, forget };

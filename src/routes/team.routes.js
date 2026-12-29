@@ -6,7 +6,8 @@ const { MODULES } = require('../config/modules');
 const { handle, HttpError } = require('../lib/crud');
 const { holds } = require('../lib/access');
 const { linked, portals, linkFor, within } = require('../portals/core');
-const { assertNameFree, renameEverywhere, assertAccount, assertPassword } = require('../lib/accounts');
+const { assertNameFree, renameEverywhere, assertAccount, assertPassword, assertLoginFree } = require('../lib/accounts');
+const { logged, savedWithLog, shot, diff } = require('../lib/userLog');
 
 // Procurement and HRMS logins are created by the MD: in the original portals neither an
 // Accounts Manager nor HR can create logins.
@@ -106,11 +107,13 @@ router.post('/:module', handle(async (req, res) => {
   assertRole(m, role);
   assertPassword(password);
   await assertNameFree(name);
+  await assertLoginFree({ email, employeeId });
   try {
-    const user = await User.create({
+    const user = new User({
       name, email, employeeId: String(employeeId || '').trim() || undefined, phone, designation: designation || role,
       department: MODULES[m].name.replace(/ CRM$/, ''), password, access: [{ module: m, role }], isActive: isActive !== false,
     });
+    await logged(req, { action: 'Employee added', user, changes: diff({}, shot(user)).filter((c) => c.to) }, () => user.save());
     res.status(201).json({ success: true, data: view(m)(user) });
   } catch (e) {
     if (e.code === 11000) throw new HttpError(409, 'An account with this email or employee ID already exists.');
@@ -135,7 +138,8 @@ router.patch('/:module/:id', handle(async (req, res) => {
   const b = req.body || {};
   assertAccount(b, true);
   const self = String(user._id) === String(req.user._id);
-  const old = user.name;
+  const old = user.name, before = shot(user);
+  await assertLoginFree({ email: b.email, employeeId: b.employeeId }, user._id);
   if (b.name !== undefined && b.name.trim() !== old) { await assertNameFree(b.name, user._id); user.name = b.name.trim(); }
   if (b.email !== undefined) user.email = b.email;
   if (b.phone !== undefined) user.phone = b.phone;
@@ -150,7 +154,7 @@ router.patch('/:module/:id', handle(async (req, res) => {
     if (self && !b.isActive) throw new HttpError(400, 'You cannot deactivate your own account.');
     user.isActive = !!b.isActive;
   }
-  try { await user.save(); } catch (e) {
+  try { await savedWithLog(req, user, before, () => user.save()); } catch (e) {
     if (e.code === 11000) throw new HttpError(409, 'Another account already uses this email or employee ID.');
     throw e;
   }
@@ -162,14 +166,14 @@ router.post('/:module/:id/password', handle(async (req, res) => {
   const user = await load(req);
   assertPassword(req.body && req.body.newPassword);
   user.password = req.body.newPassword;
-  await user.save();
+  await logged(req, { action: 'Password reset', user }, () => user.save());
   res.json({ success: true });
 }));
 
 router.delete('/:module/:id', handle(async (req, res) => {
   const user = await load(req);
   if (String(user._id) === String(req.user._id)) throw new HttpError(400, 'You cannot delete your own account.');
-  await User.findByIdAndDelete(user._id);
+  await logged(req, { action: 'Employee deleted', user }, () => User.findByIdAndDelete(user._id));
   res.json({ success: true });
 }));
 

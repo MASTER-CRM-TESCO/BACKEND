@@ -34,12 +34,23 @@ async function renameEverywhere(from, to) {
   await require('../models/execution/Project').updateMany({ 'dailyTasks.assignee': from }, { $set: { 'dailyTasks.$[t].assignee': to } }, { arrayFilters: [{ 't.assignee': from }] });
 }
 
-function assertAccount(b, partial) {
-  const err = check(b, { name: ['required'], email: ['required', 'email'], phone: ['phone'] }, { partial });
+// People log in with their email, username or Employee ID, so none of these may be another person's,
+// whichever of the three it is there.
+async function assertLoginFree({ email, username, employeeId }, exceptId) {
+  for (const [label, value] of [['Email', email], ['Username', username], ['Employee ID', employeeId]]) {
+    const v = String(value || '').trim();
+    if (!v) continue;
+    const other = await User.findOne({ $or: [{ email: v.toLowerCase() }, { username: v.toLowerCase() }, { employeeId: new RegExp(`^${esc(v)}$`, 'i') }], ...(exceptId ? { _id: { $ne: exceptId } } : {}) });
+    if (other) throw new HttpError(409, `${label} ${v} is already used by ${other.name}. Each employee can be added only once.`);
+  }
+}
+
+function assertAccount(b, partial, { email = true } = {}) {
+  const err = check(b, { name: ['required'], email: [...(email ? ['required'] : []), 'email'], phone: ['phone'] }, { partial });
   if (err) throw new HttpError(400, err);
 }
 function assertPassword(p) {
   if (String(p || '').length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
 }
 
-module.exports = { assertNameFree, renameEverywhere, assertAccount, assertPassword };
+module.exports = { assertLoginFree, assertNameFree, renameEverywhere, assertAccount, assertPassword };

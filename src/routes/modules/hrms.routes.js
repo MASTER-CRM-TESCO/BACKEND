@@ -4,6 +4,7 @@
 // and fields listed here are passed on.
 const express = require('express');
 const router = express.Router();
+const { assertMayUse } = require('../../lib/employees');
 const loginLimiter = require('../../middleware/loginLimiter');
 const { handle, HttpError } = require('../../lib/crud');
 const { check } = require('../../lib/validate');
@@ -28,7 +29,11 @@ router.get('/context', (req, res) => res.json({ success: true, module: 'hrms', r
 
 // ---------------------------------------------------------------- the original HRMS login
 const fields = (...keys) => (req, res, next) => (keys.every((k) => req.body && typeof req.body[k] === 'string' && req.body[k].trim()) ? next() : res.status(400).json({ success: false, message: 'Fill in all fields.' }));
-router.post('/login', fields('email', 'password'), loginLimiter, handle(async (req, res) => ok(res, await hrms.login(req.body.email, req.body.password))));
+router.post('/login', fields('email', 'password'), loginLimiter, handle(async (req, res) => {
+  const r = await hrms.login(req.body.email, req.body.password);
+  await assertMayUse('hrms', { id: r.user.email, email: r.user.email });
+  ok(res, r);
+}));
 router.post('/forgot/send', fields('email'), handle(async (req, res) => {
   const r = await hrms.sendOtp({ email: text(req.body.email, 200) });
   // The login page shows the original's own words, also when it could not send the email.
