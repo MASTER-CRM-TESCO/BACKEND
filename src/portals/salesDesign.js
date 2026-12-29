@@ -103,6 +103,37 @@ async function send(id, req, { changed = false } = {}) {
     return `${not} ${e.message}`;
   }
 }
+/**
+ * The same for an order of the Sales CRM, when Sales works there. That CRM has no place for the
+ * design request on an order, so it is found again by the order's number. `may` says that this is
+ * the moment to raise one: older orders got theirs by hand, and must not get a second one.
+ */
+async function sendLinked(o, req, may) {
+  if (!wanted(o) || !may) return null;
+  const not = `The design request of ${o.id} has not been sent to the Design Head.`, b = req.body || {};
+  const full = { ...o, designNote: text(b.designNote), designDue: text(b.designDue) };
+  if (!linked('design')) {
+    if (await DesignRequest.findOne({ projectId: o.id, source: 'sales' })) return null;
+    await raise({ ...bodyOf(full, null), clientName: o.client, designType: designOf(o), leadId: o.leadId, attachments: o.attachments || [], requestFrom: 'Sales Team', projectId: o.id }, req.user, 'sales');
+    return null;
+  }
+  if (!linked('handover')) return `${not} Raise it in the Sales Portal, which is not connected to Master CRM yet.`;
+  try {
+    const H = await linkFor(req, 'handover');
+    if (!H) return `${not} Sign in to the Sales Portal and save the order again, or raise it there.`;
+    H.fresh();
+    // Also one that somebody raised by hand for the same client.
+    if ((await H.get('/design-requests')).requests.some((x) => alike(x.customerName, o.client) && (!x.salesProjectId || x.salesProjectId === o.id))) return null;
+    const lead = o.leadId ? plain(await Lead.findOne({ id: o.leadId })) : null, files = o.attachments || [], links = [];
+    for (const f of files.filter(large)) links.push({ name: f.name, url: await shareFile(f.id, req) });
+    const r = (await H.write('POST', '/design-requests', { ...bodyOf(full, lead, links), customerName: o.client, requirement: designOf(o), salesProjectId: o.id })).request;
+    const left = await sendFiles(H, r, files.filter((f) => !large(f)), req.user);
+    return left.length ? `${r.id} is with the Design Head, but without ${left.map((f) => `“${f.name}”`).join(', ')}. Send ${left.length > 1 ? 'these files' : 'this file'} to the Design team yourself.` : null;
+  } catch (e) {
+    if (!e.status) throw e;
+    return `${not} ${e.message}`;
+  }
+}
 // Design works in Master CRM itself.
 async function sendHere(o, req, lead, changed) {
   const old = o.designId && plain(await DesignRequest.findOne({ id: o.designId }));
@@ -204,4 +235,4 @@ async function refresh(req) {
   for (const o of open.filter((x) => !there.has(x.designId))) await H.get(`/design-requests/${enc(o.designId)}`).catch((e) => (e.status === 404 ? gone(o.designId) : null));
 }
 
-module.exports = { wanted, send, noted, gone, refresh, drop };
+module.exports = { wanted, send, sendLinked, noted, gone, refresh, drop };

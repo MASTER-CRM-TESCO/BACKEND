@@ -447,7 +447,7 @@ const sales = {
   async login(b) {
     const server = SERVERS[b.role];
     if (!server) throw new HttpError(400, 'Choose your role: Sales Coordinator, Sales Manager or Sales Head.');
-    const id = text(b.userId), r = await api.send('/auth/login', { method: 'POST', base: server, safe: true, body: { role: b.role, password: String(b.password), email: id } }), token = (r.json || {}).token;
+    const id = text(b.userId), r = await api.send('/auth/login', { method: 'POST', base: server, safe: true, body: { role: b.role, password: String(b.password), email: id, ...(b.role === 'Sales Manager' && text(b.designation) ? { designation: text(b.designation) } : {}) } }), token = (r.json || {}).token;
     return { token: token && `${Object.values(SERVERS).indexOf(server)}|${token}`, r };
   },
   who: ({ user }, session) => ({ id: String(user.id || user._id), name: user.name, email: user.email || '', employeeId: user.employeeId, role: SERVERS[user.role] === session.server ? user.role : null }),

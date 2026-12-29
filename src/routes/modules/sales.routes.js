@@ -349,7 +349,10 @@ router.post('/approvals/:id', headOnly, handle(async (req, res) => {
 // Execution and Procurement get the order. While one of the three is connected this goes through
 // the Sales Portal, and the order is kept even when that is not possible; the person is then told.
 async function passOn(o, req, more) {
-  if (Order.remote) { const warning = await sendOrder(o); return warning ? { warning } : null; }
+  if (Order.remote) {
+    const had = o.handoverId, warning = [await sendOrder(o), await ownSales.inTurn(o.id, () => salesDesign.sendLinked(o, req, more ? more.design : !had && !!o.handoverId))].filter(Boolean).join(' ');
+    return warning ? { warning } : null;
+  }
   const said = [];
   // Whichever of the two is not connected has its handovers here.
   if (!ownSales.active() || !linked('execution') || !linked('procurement')) await sendHandover(o, req.user.name);
@@ -502,9 +505,10 @@ crud(router, 'orders', Order, {
     async create(o, req) {
       await onLead(o.leadId, req, `Order ${o.id} confirmed for ${inr(o.value)}`, 'PAYMENT COLLECTION');
       tell(o.manager || o.salesperson, 'project', 'Order Confirmed', `${o.client} (${o.leadId}), ${inr(o.value)}.`, '/sales/order-confirmation');
-      return passOn(o, req);
+      return passOn(o, req, { design: true });
     },
-    update: (o, old, req) => passOn(o, req, forDesign(o, old)),
+    // With the old Sales CRM: a design request when design is added, or when the order goes out only now.
+    update: (o, old, req) => passOn(o, req, { ...forDesign(o, old), design: !salesDesign.wanted(old) || !old.handoverId }),
     remove: (o) => (Order.remote ? null : salesDesign.drop(o.designFiles)),
   },
 });

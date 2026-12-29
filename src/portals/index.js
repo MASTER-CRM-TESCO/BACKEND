@@ -1,6 +1,6 @@
 // The original portals whose records the modules of Master CRM work on, and their sign-in.
 const express = require('express');
-const loginLimiter = require('../middleware/loginLimiter');
+const loginLimiter = require('../middleware/loginLimiter'), { guessLimiter } = loginLimiter;
 const { handle, HttpError } = require('../lib/crud');
 const { portals, linked, linkFor, identify, enter } = require('./core');
 const { VIEWABLE, asEmployee } = require('../lib/viewing');
@@ -33,6 +33,7 @@ function signIn(id) {
     if (!token) { p.api.answer(r, 'POST', '/login'); throw new HttpError(502, `${p.name} did not return a valid sign-in.`); }
     res.json({ success: true, data: { token, ...view(p, await identify(id, token)) } });
   }));
+  if (p.forgot) for (const [name, run] of Object.entries(p.forgot)) router.post(`/forgot/${name}`, ...(name === 'send' ? [] : [guessLimiter]), handle(async (req, res) => { need(); res.json({ success: true, data: await run(req.body || {}) }); }));
   router.get('/session', handle(async (req, res) => {
     need();
     const L = await linkFor(req, id);

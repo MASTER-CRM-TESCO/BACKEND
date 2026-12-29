@@ -31,14 +31,15 @@ const fields = (...keys) => (req, res, next) => (keys.every((k) => req.body && t
 router.post('/login', fields('email', 'password'), loginLimiter, handle(async (req, res) => ok(res, await hrms.login(req.body.email, req.body.password))));
 router.post('/forgot/send', fields('email'), handle(async (req, res) => {
   const r = await hrms.sendOtp({ email: text(req.body.email, 200) });
-  if (r.delivered === false) throw new HttpError(502, 'HRMS could not send the email. Please try again, or contact your administrator.');
-  res.json({ success: true });
+  // The login page shows the original's own words, also when it could not send the email.
+  res.json({ success: true, message: r.message });
 }));
 router.post('/forgot/verify', fields('email', 'otp'), loginLimiter, handle(async (req, res) => ok(res, { resetToken: (await hrms.verifyOtp({ email: text(req.body.email, 200), otp: text(req.body.otp, 6) })).resetToken })));
 router.post('/forgot/reset', fields('resetToken', 'password'), handle(async (req, res) => {
   if (req.body.password.length < 6) throw new HttpError(400, 'Use at least 6 characters.');
-  await hrms.resetPassword({ resetToken: req.body.resetToken, password: req.body.password });
-  res.json({ success: true });
+  // As in the original, the new password also signs the person in.
+  const r = await hrms.resetPassword({ resetToken: req.body.resetToken, password: req.body.password });
+  ok(res, r.token && r.user ? hrms.signedIn(r) : {});
 }));
 
 // Everything below speaks to the original HRMS as the signed-in HR account.

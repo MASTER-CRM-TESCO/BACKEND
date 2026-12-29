@@ -21,7 +21,8 @@ async function login(userId, password) {
     if (last.status === 200 && last.json && last.json.token) return last.json;
     if (last.status !== 401) break;
   }
-  if (last.status === 401) throw new HttpError(401, /no password set/i.test(last.json.message) ? 'Your ERM account has no password yet. Please ask HR to set one.' : 'Incorrect Employee ID or password.');
+  // The login page shows the original's own words.
+  if ([400, 401, 403].includes(last.status)) throw new HttpError(last.status, (last.json && last.json.message) || 'Invalid credentials');
   if (last.status === 429) throw new HttpError(429, 'Too many attempts. Please wait a few minutes and try again.');
   throw new HttpError(502, 'ERM could not sign you in just now. Please try again.');
 }

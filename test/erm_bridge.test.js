@@ -63,8 +63,8 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
   ok('existing ID and password', a.status === 200 && a.body.data.token === 'tok-a');
   ok('for every role, also without any module', (await login('e2', 'right', none)).body.data.token === 'tok-b');
   const wrong = await login('E1', 'wrong');
-  ok('wrong password', wrong.status === 401 && wrong.body.message === 'Incorrect Employee ID or password.');
-  ok('account without a password', /ask HR/.test((await login('E3', 'x')).body.message));
+  ok('wrong password', wrong.status === 401 && wrong.body.message === 'Invalid credentials');
+  ok('account without a password', /no password set/i.test((await login('E3', 'x')).body.message));
 
   const noTok = await sales('get', 'leaves');
   ok('no ERM sign-in, no data', noTok.status === 403 && noTok.body.code === 'ERM_LOGIN');

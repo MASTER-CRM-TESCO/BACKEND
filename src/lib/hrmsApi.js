@@ -50,9 +50,10 @@ const refused = (r) => {
 
 // ---- the original HRMS login screen: sign in, and the emailed code for a forgotten password
 const post = (path, body) => send(path, { method: 'POST', body, safe: true });
+const signedIn = ({ token, user }) => ({ token, user: { name: user.name || user.email, email: user.email, role: user.role || '' } });
 async function login(email, password) {
   const { status, json } = await post('/auth/authenticate', { email: String(email).trim(), password: String(password) });
-  if (status === 200 && json && json.token) return { token: json.token, user: { name: json.user.name || json.user.email, email: json.user.email, role: json.user.role || '' } };
+  if (status === 200 && json && json.token) return signedIn(json);
   if (status === 401 || status === 403) throw new HttpError(status, (json && json.message) || 'Incorrect email or password.');
   if (status === 429) throw new HttpError(429, 'Too many attempts. Please wait a few minutes and try again.');
   throw new HttpError(502, 'HRMS could not sign you in just now. Please try again.');
@@ -72,4 +73,4 @@ const forget = (token) => { if (token) known.delete(keyOf(token)); };
 // The HR account that this server uses for the Managing Directors.
 direct.register('hrms', { name: 'HRMS', configured: () => configured(), login: async (b) => (await login(b.userId, b.password)).token });
 
-module.exports = { account, call, login, sendOtp, verifyOtp, resetPassword, changePassword, forget };
+module.exports = { account, call, login, signedIn, sendOtp, verifyOtp, resetPassword, changePassword, forget };

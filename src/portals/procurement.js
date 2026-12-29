@@ -286,11 +286,21 @@ const staff = {
   },
 };
 
+// ---- A forgotten password: the three steps of the portal's login page, with its own answers ----
+const step = async (path, body) => api.answer(await api.send(path, { method: 'POST', body, safe: true }), 'POST', path);
+const forgot = {
+  // A portal that is not set up for production answers with the code itself, and its page shows it.
+  send: async (b) => { const r = await step('/auth/forgot-password', { email: text(b.email) }); return r.devOtp ? { devOtp: String(r.devOtp) } : {}; },
+  verify: async (b) => { await step('/auth/verify-otp', { email: text(b.email), otp: text(b.otp) }); return {}; },
+  reset: async (b) => { await step('/auth/reset-password', { email: text(b.email), otp: text(b.otp), newPassword: String(b.newPassword || '') }); return {}; },
+};
+
 const api = portalApi({ name: 'Procurement Portal', env: 'PROCUREMENT_API_URL', code: 'PROCUREMENT_LOGIN', records: 'the Procurement Portal' });
 module.exports = {
-  id: 'procurement', name: 'Procurement Portal', api, models, router, staff, notifications, configured: () => api.configured(),
+  id: 'procurement', name: 'Procurement Portal', forgot, api, models, router, staff, notifications, configured: () => api.configured(),
+  // The portal refuses the login when the role chosen on its login page is not the account's.
   async login(b) {
-    const r = await api.send('/auth/login', { method: 'POST', body: { email: text(b.userId), password: String(b.password) }, safe: true });
+    const r = await api.send('/auth/login', { method: 'POST', body: { email: text(b.userId), password: String(b.password), ...(text(b.designation) ? { designation: text(b.designation) } : {}) }, safe: true });
     return { token: (r.json || {}).token, r };
   },
   who: ({ user }) => ({ id: String(user.id || user._id), name: user.name, email: user.email, employeeId: user.employeeId, role: user.isActive === false ? null : ROLES[user.designation || 'Purchase Manager'] }),

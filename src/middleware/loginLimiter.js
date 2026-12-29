@@ -4,7 +4,7 @@ const WINDOW = 15 * 60 * 1000;
 const MAX = 10;
 const hits = new Map();
 
-function loginLimiter(req, res, next) {
+const limiter = (...failed) => function loginLimiter(req, res, next) {
   const now = Date.now();
   if (hits.size > 5000) for (const [k, h] of hits) if (h.until < now) hits.delete(k);
   const key = `${req.baseUrl}|${req.ip}|${String((req.body && (req.body.email || req.body.userId)) || '').trim().toLowerCase()}`;
@@ -14,9 +14,11 @@ function loginLimiter(req, res, next) {
     return res.status(429).json({ success: false, message: `Too many failed attempts. Try again in ${Math.ceil((h.until - now) / 60000)} minutes.` });
   }
   res.on('finish', () => {
-    if (res.statusCode === 401) { const c = hits.get(key) || { count: 0, until: now + WINDOW }; c.count += 1; hits.set(key, c); }
+    if (failed.includes(res.statusCode)) { const c = hits.get(key) || { count: 0, until: now + WINDOW }; c.count += 1; hits.set(key, c); }
     else if (res.statusCode === 200) hits.delete(key);
   });
   next();
-}
-module.exports = loginLimiter;
+};
+module.exports = limiter(401);
+// For codes sent by email, where a portal answers 400 to a wrong one.
+module.exports.guessLimiter = limiter(400, 401);
