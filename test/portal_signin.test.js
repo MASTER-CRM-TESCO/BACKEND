@@ -74,6 +74,11 @@ const ok = (n, c, x) => { if (c) { console.log('  ✓', n); pass++; } else { con
 
   r = await login('bala@x.com', 'bala-pw'); ok('Design Team', r.body.user?.access[0].role === 'Design Team' && r.body.home === 'design', r.body);
   r = await login('pavi@x.com', 'pavi-pw'); ok('Procurement', r.body.user?.access[0].role === 'Purchase Manager' && r.body.home === 'procurement', r.body);
+  const as = (role, email = 'bala@x.com', password = 'bala-pw') => request(app).post('/api/auth/login').send({ email, password, role });
+  r = await as('Design Team'); ok('the right role chosen', r.status === 200 && r.body.home === 'design', r.body);
+  r = await as('Design Head'); ok('a role that the login does not have is refused', r.status === 403 && /Choose Design Team/.test(r.body.message) && !r.body.token, r.body);
+  r = await as('Managing Director'); ok('nobody becomes an MD by choosing it', r.status === 403 && !r.body.token, r.body);
+  r = await as('Design Head', 'bala@x.com', 'wrong'); ok('a wrong password says nothing about roles', r.status === 401 && !/Design Team/.test(r.body.message), r.body);
   r = await login('pavi@x.com', 'wrong'); ok('wrong password', r.status === 401 && !r.body.token);
   r = await login('nobody@x.com', 'x'); ok('unknown person', r.status === 401 && !r.body.token);
 

@@ -89,7 +89,7 @@ email, username, Employee ID or portal login already belongs to another account,
 |---|---|---|---|
 | GET | `/api/health` | — | liveness |
 | GET | `/api/modules` | — | module + role catalog (for the home grid) |
-| POST | `/api/auth/login` | — | `{ email\|employeeId, password }` → `{ token, home, user, sessions }` |
+| POST | `/api/auth/login` | — | `{ email\|employeeId, password, role? }` → `{ token, home, user, sessions }` |
 | POST | `/api/auth/logout` | JWT | ends the session on the server |
 | GET | `/api/auth/me` | JWT | current user (+ allowed `modules`) |
 | PATCH | `/api/auth/profile` | JWT | update name/phone/designation/department |

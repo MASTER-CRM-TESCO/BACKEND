@@ -14,7 +14,7 @@ const { portals, linked, identify, forget } = require('../portals/core');
 const erm = require('./ermApi');
 const hrms = require('./hrmsApi');
 const { HttpError } = require('./crud');
-const { MODULES } = require('../config/modules');
+const { MODULES, MD_ROLE, moduleOfRole } = require('../config/modules');
 const employees = require('./employees');
 const PortalPerson = require('../models/master/PortalPerson');
 const User = require('../models/User');
@@ -131,7 +131,9 @@ const names = (answers) => [...new Set(answers.map((a) => nameOf(a.door)))].join
 
 // Signs a person in. Returns { person, via, grants, sessions, unchecked, other } or throws the reason why not.
 // `added`: the account that a Managing Director made for this login, if any.
-async function signIn(typed, password, added) {
+// `role`: the one chosen on the login page, if any. It has to be one that the portals confirm.
+async function signIn(typed, password, added, role) {
+  const wanted = role ? moduleOfRole(role) : undefined;
   const login = String(typed).trim(), key = login.toLowerCase();
   // The email of an employee who was added is asked about in their own departments only.
   const theirs = (d) => !!added && added.access.some((g) => g.module === d.module), only = added && key.includes('@');
@@ -140,12 +142,12 @@ async function signIn(typed, password, added) {
   const before = await PortalPerson.findOne({ logins: key }).sort({ lastLoginAt: -1 }), links = before?.links || {}, absent = before?.absent || {};
   const answers = [];
   const run = async (doors, most) => {
-    const now = doors.map((d) => [d, mayAsk(d, key, !!links[d.id] || theirs(d), most) ? ask(d, login, password, links[d.id]) : Promise.resolve({ door: d, state: 'busy' })]);
+    const now = doors.map((d) => [d, mayAsk(d, key, !!links[d.id] || theirs(d), most) ? ask(d, login, password, d.module === wanted ? { role } : links[d.id]) : Promise.resolve({ door: d, state: 'busy' })]);
     answers.push(...await gather(now));
   };
   const into = (test) => answers.some((a) => a.state === 'in' && test(a.door.module)), left = () => open.filter((d) => !answers.some((a) => a.door === d));
 
-  await run(open.filter((d) => links[d.id] || theirs(d) || (!d.limited && !fresh(absent[d.id], MONTH))));
+  await run(open.filter((d) => links[d.id] || theirs(d) || d.module === wanted || (!d.limited && !fresh(absent[d.id], MONTH))));
   if (!into(() => true)) await run(left().filter((d) => !d.limited));
   // The portals with a limit come last, when nobody else knew the login, or while there is room.
   if (!into(departments)) await run(left().filter((d) => d.limited && !(into(() => true) && fresh(absent[d.id], MONTH))));
@@ -186,7 +188,9 @@ async function signIn(typed, password, added) {
     return { name: nameOf(DOORS.find((d) => d.module === m)), state: at ? at.state : 'no', message: at && at.message };
   });
   const list = (...states) => missing.filter((m) => states.includes(m.state)).map((m) => m.name);
-  if (missing.length && !ins.some((a) => departments(a.door.module))) {
+  if (role) assertRole(role, wanted, ins, answers);
+  // Someone who chose ERM wants just that.
+  if (missing.length && wanted !== 'erm' && !ins.some((a) => departments(a.door.module))) {
     const down = list('down'), busy = list('busy'), no = list('no'), blocked = missing.find((m) => m.state === 'blocked');
     if (down.length) throw new HttpError(503, `${down.join(' and ')} did not answer, so your department could not be opened. It may be starting up. Please try again in a minute.`);
     if (busy.length) throw new HttpError(429, `${busy.join(' and ')} has had too many sign-ins, so your department could not be opened. Please try again in 15 minutes.`);
@@ -220,6 +224,20 @@ async function signIn(typed, password, added) {
     sessions,
     unchecked: [...new Set([...later, ...(has('erm') && held.length === 1 ? answers.filter((a) => ['busy', 'down'].includes(a.state)).map((a) => nameOf(a.door)) : [])])],
   };
+}
+
+// The role chosen on the login page gives no rights: it has to be one that this login has.
+function assertRole(role, wanted, ins, answers) {
+  const held = [...new Set(ins.filter((a) => a.door.module).map((a) => a.person.role))].join(' or ');
+  if (role === MD_ROLE) throw new HttpError(403, `This login is not one of a Managing Director. Choose ${held}.`);
+  if (wanted && ins.some((a) => a.door.module === wanted && a.person.role === role)) return;
+  const of = answers.filter((a) => a.door.module === wanted), at = (s) => of.find((a) => a.state === s), name = of.length && nameOf(of[0].door);
+  if (!ins.some((a) => a.door.module === wanted)) {
+    if (at('down')) throw new HttpError(503, `${name} did not answer, so you could not be logged in as ${role}. It may be starting up. Please try again in a minute.`);
+    if (at('busy')) throw new HttpError(429, `${name} has had too many sign-ins, so you could not be logged in as ${role}. Please try again in 15 minutes.`);
+    if (of.length) throw new HttpError(403, `This password does not open ${name}. Use your ${name} password for the ${role} role, or choose ${held}.`);
+  }
+  throw new HttpError(403, `This login does not have the ${String(role).slice(0, 40)} role. Choose ${held}.`);
 }
 
 // What the browser keeps of each portal, as its own login page would have given it.
@@ -301,7 +319,8 @@ class PortalUser {
 
   rolesIn(moduleId) { return this.access.filter((g) => g.module === moduleId).map((g) => g.role); }
 
-  homeModule() {
+  homeModule(role) {
+    if (role) return moduleOfRole(role);
     const mine = [...new Set(this.access.map((g) => g.module))].filter(departments);
     return mine.length > 1 ? null : mine[0] || 'erm';
   }

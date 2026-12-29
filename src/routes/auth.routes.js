@@ -10,10 +10,12 @@ const { fail, handle, HttpError } = require('../lib/crud');
 // POST /api/auth/login  — Body: { email (or employeeId), password, role? }
 // Managing Directors have their account in Master CRM. Everyone else uses the login they have in
 // their Tesco portal, which decides who they are and what they may open (lib/portalLogin.js).
-// `role` is only looked at for accounts of Master CRM: it must be one they hold and grants nothing.
+// `role`, chosen on the login page, must be one that the login has. It decides which dashboard opens
+// and grants nothing.
 router.post('/login', addressLimiter, mainLimiter, handle(async (req, res) => {
   const { email, password, role } = req.body || {};
   if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) throw new HttpError(400, 'Please provide email/ID and password.');
+  if (role !== undefined && role !== null && typeof role !== 'string') throw new HttpError(400, 'Please choose a role from the list.');
   const identifier = email.trim();
   const user = await User.findOne({ $or: [{ email: identifier.toLowerCase() }, { employeeId: identifier }, { username: identifier.toLowerCase() }] }).select('+password');
   const right = !!user && await user.comparePassword(password);
@@ -33,14 +35,14 @@ router.post('/login', addressLimiter, mainLimiter, handle(async (req, res) => {
   if (user && user.isSuperAdmin) throw new HttpError(401, 'Invalid credentials.');
 
   let r;
-  try { r = await portalLogin.signIn(identifier, password, user); } catch (e) {
+  try { r = await portalLogin.signIn(identifier, password, user, role || undefined); } catch (e) {
     if (right && [401, 429].includes(e.status)) throw new HttpError(401, `Master CRM now uses your existing portal login. Sign in with your ${portalLogin.portalNames(user)} password.`);
     throw e;
   }
   if (!r) throw new HttpError(401, 'Invalid credentials.');
   const session = { user: r.user, via: r.via, account: r.account, grants: r.grants };
   const me = new portalLogin.PortalUser(r.person, session);
-  return res.json({ success: true, message: 'Login successful', token: signToken(me, session), home: me.homeModule(), user: me.toSafeJSON(), sessions: r.sessions, ...(r.unchecked.length ? { unchecked: r.unchecked } : {}), ...(r.other.length ? { other: r.other } : {}) });
+  return res.json({ success: true, message: 'Login successful', token: signToken(me, session), home: me.homeModule(role), user: me.toSafeJSON(), sessions: r.sessions, ...(r.unchecked.length ? { unchecked: r.unchecked } : {}), ...(r.other.length ? { other: r.other } : {}) });
 }));
 
 // POST /api/auth/logout  — the token is not accepted afterwards
