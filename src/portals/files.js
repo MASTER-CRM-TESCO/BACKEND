@@ -7,10 +7,11 @@ const { BUCKET } = require('../lib/storage');
 
 const bucket = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: BUCKET });
 
-async function waiting(L, ref) {
+// `kept`: a file of a record this person may already see, not one just uploaded.
+async function waiting(L, ref, kept = false) {
   const id = ref && ref.id;
   const [f] = mongoose.isValidObjectId(id) ? await bucket().find({ _id: new mongoose.Types.ObjectId(id) }).toArray() : [];
-  if (!f || (String((f.metadata || {}).uploadedBy) !== String(L.user._id) && !(f.metadata || {}).share)) throw new HttpError(400, `“${(ref && ref.name) || 'The file'}” is no longer available. Please choose it again.`);
+  if (!f || (!kept && String((f.metadata || {}).uploadedBy) !== String(L.user._id) && !(f.metadata || {}).share)) throw new HttpError(400, `“${(ref && ref.name) || 'The file'}” is no longer available. Please choose it again.`);
   const name = String((ref && ref.name) || f.filename).replace(/[\\/\r\n"]/g, '_').slice(0, 200);
   return {
     id, name, size: f.length, type: f.metadata.type || 'application/octet-stream',

@@ -6,6 +6,7 @@ const { inbox } = require('../lib/notify');
 const { handle, HttpError } = require('../lib/crud');
 const { sendReminders } = require('../lib/reminders');
 const { linked, portals, link, inModule } = require('../portals/core');
+const ownSales = require('../portals/ownSales');
 const PortalRead = require('../models/master/PortalRead');
 const { asEmployee } = require('../lib/viewing');
 
@@ -36,18 +37,20 @@ const fromPortal = (req, m) => inModule(req, m, async () => {
   const L = link(), p = portals[m];
   const [rows, own] = await Promise.all([p.notifications.list(L), PortalRead.findById(readerOf(m, L))]);
   const seen = new Set(own ? own.ids : []);
-  return rows.map((n) => ({ ...n, module: m, isRead: n.isRead || seen.has(n._id) }));
+  return rows.map((n) => ({ ...n, module: m === 'handover' ? 'sales' : m, isRead: n.isRead || seen.has(n._id) }));
 }, []);
+// While Sales keeps its own records, comments on its handovers are still made in the Sales Portal.
+const away = (req, all) => [...all.filter(remote), ...(all.includes('sales') && !req.viewing && ownSales.active() && remote('handover') ? ['handover'] : [])];
 const newest = (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
 
 router.get('/:module', handle(async (req, res) => {
-  const all = modulesOf(req), away = all.filter(remote);
+  const all = modulesOf(req);
   const local = all.filter((m) => !remote(m));
   for (const m of local) await sendReminders(m);
   const filter = wanted(req, local);
   const own = local.length ? (await Notification.find(filter).sort({ createdAt: -1 }).limit(100)).map(view(req.user)) : [];
   const unread = local.length ? await Notification.countDocuments({ $and: [filter, { readBy: { $ne: String(req.user._id) } }] }) : 0;
-  const theirs = (await Promise.all(away.map((m) => fromPortal(req, m)))).flat().filter((n) => (req.user.preferences || {}).paymentAlerts !== false || n.type !== 'payment');
+  const theirs = (await Promise.all(away(req, all).map((m) => fromPortal(req, m)))).flat().filter((n) => (req.user.preferences || {}).paymentAlerts !== false || n.type !== 'payment');
   res.json({ success: true, data: [...own, ...theirs].sort(newest).slice(0, 100), unreadCount: unread + theirs.filter((n) => !n.isRead).length });
 }));
 
@@ -61,7 +64,7 @@ const markInPortal = (req, m, ids) => inModule(req, m, async () => {
 router.post('/:module/read-all', handle(async (req, res) => {
   const all = modulesOf(req), local = all.filter((m) => !remote(m));
   if (local.length) await Notification.updateMany(wanted(req, local), { $addToSet: { readBy: String(req.user._id) } });
-  for (const m of all.filter(remote)) {
+  for (const m of away(req, all)) {
     const open = (await fromPortal(req, m)).filter((n) => !n.isRead).map((n) => n._id);
     if (open.length) await markInPortal(req, m, open);
   }
@@ -70,7 +73,7 @@ router.post('/:module/read-all', handle(async (req, res) => {
 
 router.patch('/:module/:id/read', handle(async (req, res) => {
   // Looked up first: a person can only mark what was shown to them.
-  for (const m of modulesOf(req).filter(remote)) {
+  for (const m of away(req, modulesOf(req))) {
     const n = (await fromPortal(req, m)).find((x) => x._id === req.params.id);
     if (n) { await markInPortal(req, m, [n._id]); return res.json({ success: true, data: { ...n, isRead: true } }); }
   }

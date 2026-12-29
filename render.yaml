@@ -41,5 +41,17 @@ services:
         sync: false                  # address of the original Sales Head CRM server (VITE_API_URL of its website)
       - key: HANDOVER_API_URL
         sync: false                  # address of the original Sales Portal (handovers) server (VITE_API_URL of its website)
+      - key: MD_1_LOGIN
+        sync: false                  # email of the first MD's Master CRM account (then MD_2_…, MD_3_…)
+      - key: MD_1_PORTAL_PASSWORD
+        sync: false                  # password of that MD's logins in the original portals
+      - key: MD_1_ERM_USER
+        sync: false                  # that MD's own ERM login
+      - key: MD_1_ERM_PASSWORD
+        sync: false                  # its password
+      - key: MD_HRMS_USER
+        sync: false                  # HRMS admin login used for the MDs
+      - key: MD_HRMS_PASSWORD
+        sync: false                  # its password
       - key: LEAD_INTAKE_KEY
         sync: false                  # optional: key for POST /api/sales/leads/intake (website and ad forms)

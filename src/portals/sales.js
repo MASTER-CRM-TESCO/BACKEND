@@ -8,7 +8,7 @@ const { num, inr } = require('../lib/money');
 const { ymd } = require('../lib/dates');
 const { shareFile } = require('../lib/storage');
 const { LEAD_STATUS, STAGES, APPT_STATUS, stageOf, isUnassigned } = require('../lib/salesRules');
-const { link, linkFor, linked, asService, fileHeaders, sendFile } = require('./core');
+const { link, linkFor, within, linked, asService, fileHeaders, sendFile } = require('./core');
 const { remoteModel, after } = require('./remoteModel');
 const { waiting, fileChanges, sendForm } = require('./files');
 const { handoverOf } = require('./handover');
@@ -179,7 +179,7 @@ async function toQuote(L, b, q = {}) {
 const fullQuote = (L, id) => L.get(`/quotations/${enc(id)}`, HEAD);
 
 // ---- Order confirmations: `projects` there ----
-const ORDER = { client: ['client', 'clientName'], type: ['type', 'projectType', 'typeOfProject'], location: ['location', 'projectLocation'], salesperson: ['salesperson', 'salespersonName'], contact: ['contactDetails'], billingName: ['billingName'], mobile: ['mobileNumber'], altMobile: ['altMobile'], siteAddress: ['siteAddress'], billingAddress: ['billingAddress'], gst: ['gstNumber'], emailWhatsapp: ['emailWhatsapp'], dateOfOrder: ['dateOfOrder'], proposalRef: ['proposalRefNo'], size: ['projectSize'], design3d: ['design3D'], design2d: ['design2D'], transportClientScope: ['transportationScope'], scaffoldingClientScope: ['scaffoldingScope'], startDate: ['tentativeStartDate'], completionDate: ['tentativeCompletionDate'], leadTime: ['leadTimePromised'], siteEngineerVisit: ['siteEngineerVisit'], declaration: ['salespersonDeclaration'], signature: ['signature'], leadId: ['leadId'], createdBy: ['createdBy'], manager: ['manager'] };
+const ORDER = { client: ['client', 'clientName'], type: ['type', 'projectType', 'typeOfProject'], location: ['location', 'projectLocation'], salesperson: ['salesperson', 'salespersonName'], contact: ['contactDetails'], billingName: ['billingName'], mobile: ['mobileNumber'], altMobile: ['altMobile'], siteAddress: ['siteAddress'], billingAddress: ['billingAddress'], gst: ['gstNumber'], emailWhatsapp: ['emailWhatsapp'], dateOfOrder: ['dateOfOrder'], proposalRef: ['proposalRefNo'], size: ['projectSize'], mapLink: ['mapLink'], length: ['length'], width: ['width'], unit: ['unit'], priority: ['priority'], design3d: ['design3D'], design2d: ['design2D'], transportClientScope: ['transportationScope'], scaffoldingClientScope: ['scaffoldingScope'], startDate: ['tentativeStartDate'], completionDate: ['tentativeCompletionDate'], leadTime: ['leadTimePromised'], siteEngineerVisit: ['siteEngineerVisit'], declaration: ['salespersonDeclaration'], signature: ['signature'], leadId: ['leadId'], createdBy: ['createdBy'], manager: ['manager'] };
 const orderOf = (who, leads, sent) => (p) => {
   const o = Object.fromEntries(Object.entries(ORDER).map(([k, from]) => [k, from.map((f) => p[f]).find((v) => v !== undefined && v !== null && v !== '') ?? (/^design\d|Visit$|^declaration$/.test(k) ? false : '')])), lead = leads.get(o.leadId) || {}, h = sent.find((x) => x._id === p.handoverId);
   return { ...o, _id: p._id, id: p.id, value: num(p.quotedPrice ?? '') || num(p.value) || num(p.quote), status: p.status || 'Order Confirmed', salesperson: who(o.salesperson), manager: who(o.manager || lead.manager), paymentTerms: (p.paymentTerms || []).map((t) => ({ ...t, percentage: num(t.percentage), value: num(t.value) })), attachments: (p.attachments || []).map(attachmentOf), handoverId: p.handoverId || '', handoverRef: (h && h.ref) || p.handoverRef || '', handoverStatus: h ? h.status : '', createdAt: p.createdAt, updatedAt: p.updatedAt };
@@ -311,33 +311,52 @@ async function handovers(L) {
   return r.handovers.map((h) => ({ _id: String(h.id || h._id), ref: h.ref || '', status: h.status }));
 }
 const bodyOf = (o) => ({
-  details: { leadId: o.leadId, clientName: o.client, projectLocation: o.location, contactDetails: o.contact, billingName: o.billingName, mobileNumber: o.mobile, alternateMobile: o.altMobile, siteAddress: o.siteAddress, billingAddress: o.billingAddress, gstNumber: o.gst, emailWhatsapp: o.emailWhatsapp, salespersonName: o.salesperson, dateOfOrder: o.dateOfOrder, proposalRefNo: o.proposalRef },
-  scope: { typeOfProject: o.type, projectSizeArea: o.size, design3D: !!o.design3d, design2D: !!o.design2d, transportationClientScope: o.transportClientScope || 'No', scaffoldingClientScope: o.scaffoldingClientScope || 'No' },
+  details: { leadId: o.leadId, clientName: o.client, projectLocation: o.location, contactDetails: o.contact, billingName: o.billingName, mobileNumber: o.mobile, alternateMobile: o.altMobile, siteAddress: o.siteAddress, billingAddress: o.billingAddress, gstNumber: o.gst, emailWhatsapp: o.emailWhatsapp, salespersonName: o.salesperson, dateOfOrder: o.dateOfOrder, proposalRefNo: o.proposalRef, mapLink: o.mapLink },
+  scope: { typeOfProject: o.type, projectSizeArea: o.size, length: num(o.length), width: num(o.width), unit: o.unit || 'ft', design3D: !!o.design3d, design2D: !!o.design2d, transportationClientScope: o.transportClientScope || 'No', scaffoldingClientScope: o.scaffoldingClientScope || 'No' },
   timeline: { tentativeStartDate: o.startDate, tentativeCompletionDate: o.completionDate, leadTimePromised: o.leadTime }, pricing: { quotedPrice: num(o.value), milestones: (o.paymentTerms || []).map((t) => ({ term: t.term, percentage: num(t.percentage), value: num(t.value) })) },
-  siteVisitCompleted: !!o.siteEngineerVisit, declarationAccepted: !!o.declaration, priority: 'Medium',
+  siteVisitCompleted: !!o.siteEngineerVisit, declarationAccepted: !!o.declaration, priority: o.priority || 'Medium',
 });
+const alike = (a, b) => text(a).toLowerCase().replace(/\s+/g, ' ') === text(b).toLowerCase().replace(/\s+/g, ' ');
 const OPEN = ['Draft', 'Changes Requested', 'Submitted', 'Under Review'];
+// The files of the order that its handover does not have yet. Returns the names it did not take.
+async function sendFiles(H, h, files, user, own) {
+  const there = new Set((h.attachments || []).map((f) => `${f.filename}|${f.size}`)), left = [];
+  for (const ref of files) {
+    const f = await waiting({ user }, ref, true).catch(() => null);
+    if (!f && !own) continue; // an older file that the Sales CRM keeps itself
+    if (f && there.has(`${f.name}|${f.size}`)) continue;
+    try {
+      if (!f || f.size > 25 * MB) throw new HttpError(413, 'Too large');
+      await sendForm(H, `/handovers/${enc(String(h.id || h._id))}/attachments`, 'files', [f]);
+    } catch (e) { if (!e.status) throw e; left.push(`“${ref.name || 'a file'}”`); }
+  }
+  return left;
+}
 /**
  * Sends a confirmed order to Execution and Procurement through the Sales Portal, or brings its
  * handover up to date. A handover that someone already made there for the same lead is used, so
  * there are never two. Returns what the person has to know when it could not be sent.
+ * `own` is given when Sales keeps its own records: { req, keep(handover, isNew) }. Its lead numbers
+ * can repeat old ones of the Sales CRM, so the client and mobile number must be the same as well.
  */
-async function sendOrder(o) {
+async function sendOrder(o, own) {
   const L = link(), saved = `Order ${o.id} is saved, but it has not been sent to Execution and Procurement.`;
   try {
-    const H = await handoverLink(L);
+    const H = await (own ? linked('handover') && linkFor(own.req, 'handover') : handoverLink(L));
     if (!H) return `${saved} ${linked('handover') ? 'Handovers are made by the Sales Head in the Sales Portal: sign in to it here as well, or enter the handover there.' : 'Enter the handover in the Sales Portal, which is not connected to Master CRM yet.'}`;
     H.fresh();
     const { handovers: all } = await H.get('/handovers'), idOf = (h) => String(h.id || h._id);
-    let h = all.find((x) => idOf(x) === o.handoverId) || all.find((x) => x.status !== 'Rejected' && (x.details || {}).leadId === o.leadId && o.leadId);
+    let h = all.find((x) => idOf(x) === o.handoverId) || all.find((x) => x.status !== 'Rejected' && (x.details || {}).leadId === o.leadId && o.leadId && (!own || (alike(x.clientName, o.client) && alike(x.details.mobileNumber, o.mobile))));
     if (h && h.status === 'Accepted') return h.procStatus === 'rejected' ? `Order ${o.id} is saved. Its handover ${h.ref} is already accepted by Execution, so the Sales Portal no longer changes it.` : null;
     if (H.session.role !== 'Sales Head') return h ? `Order ${o.id} is saved. Only the Sales Head can change its handover in the Sales Portal.` : `${saved} Only the Sales Head can create handovers in the Sales Portal.`;
     if (!h || h.status === 'Rejected') h = (await H.write('POST', '/handovers', bodyOf(o))).handover;
     else if (OPEN.includes(h.status)) h = (await H.write('PUT', `/handovers/${enc(idOf(h))}`, bodyOf(o))).handover;
+    const left = await sendFiles(H, h, o.attachments || [], own ? own.req.user : L.user, !!own);
     if (['Draft', 'Changes Requested'].includes(h.status)) h = (await H.write('POST', `/handovers/${enc(idOf(h))}/submit`)).handover;
-    if (o.handoverId !== idOf(h) || o.handoverRef !== h.ref) await save(L, 'PUT', `/projects/${enc(o.id)}`, { handoverId: idOf(h), handoverRef: h.ref });
+    if (own) await own.keep({ _id: idOf(h), ref: h.ref, status: h.status }, o.handoverId !== idOf(h));
+    else if (o.handoverId !== idOf(h) || o.handoverRef !== h.ref) await save(L, 'PUT', `/projects/${enc(o.id)}`, { handoverId: idOf(h), handoverRef: h.ref });
     Object.assign(o, { handoverId: idOf(h), handoverRef: h.ref, handoverStatus: h.status });
-    return null;
+    return left.length ? `Order ${o.id} is sent, but without ${left.join(', ')}. The Sales Portal accepts PDF, Excel, Word, PowerPoint and pictures up to 25 MB.` : null;
   } catch (e) {
     if (!e.status) throw e;
     return `${saved} ${e.message}`;
@@ -443,6 +462,15 @@ const handover = {
     if (!role) throw new HttpError(400, 'Choose your role: Sales Head or Sales Team.');
     const r = await handoverApi.send('/auth/login', { method: 'POST', body: { username: text(b.userId), password: String(b.password), role }, safe: true });
     return { token: (r.json || {}).token, r };
+  },
+  // Only the comments: every decision is told by portals/ownSales.js, also to people without a login there.
+  notifications: {
+    async list(L) {
+      const rows = ((await L.get('/notifications')).items || []).filter((n) => n.type === 'comment'), refOf = (n) => (/HO-[\w-]+/.exec(n.title) || [''])[0];
+      const orders = rows.length ? await within(null, async () => require('../models/sales/Order').find({ handoverRef: { $in: rows.map(refOf) } })) : [];
+      return rows.map((n) => { const o = orders.find((x) => x.handoverRef === refOf(n)); return { _id: String(n._id || n.id), type: 'project', title: n.title, message: n.message, link: `/sales/order-confirmation${o ? `?open=${enc(o.id)}` : ''}`, createdAt: n.createdAt, isRead: !!n.read }; });
+    },
+    read: (L, id) => L.write('POST', `/notifications/${enc(id)}/read`),
   },
   who: ({ user }) => ({ id: user.id || user._id, name: user.name, email: user.email || '', employeeId: user.employeeId, role: user.active === false ? null : PORTAL_ROLES[user.role] }),
 };

@@ -10,6 +10,7 @@ const { check } = require('../../lib/validate');
 const { ymd, daysBetween } = require('../../lib/dates');
 const A = require('../../lib/attendance');
 const erm = require('../../lib/ermApi');
+const direct = require('../../lib/direct');
 
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const text = (v, max = 500) => String(v == null ? '' : v).trim().slice(0, max);
@@ -29,7 +30,12 @@ router.post('/login', passwordOnly, loginLimiter, handle(async (req, res) => {
 }));
 
 // Everything below speaks to the original ERM as the signed-in employee.
-router.use((req, res, next) => { req.erm = (path, method, body, timeout) => erm.call(req.get('X-ERM-Token'), path, { method, body, timeout }); next(); });
+// A Managing Director is signed in to their own ERM account by this server (lib/direct.js).
+router.use((req, res, next) => {
+  const md = direct.has(req.user, 'erm'), as = (fn) => (md ? direct.withToken(req.user, 'erm', fn) : fn(req.get('X-ERM-Token')));
+  req.erm = (path, method, body, timeout) => as((token) => erm.call(token, path, { method, body, timeout }));
+  next();
+});
 
 async function session(call) {
   const [p, m] = await Promise.all([call('/profile'), call('/manager/me')]);

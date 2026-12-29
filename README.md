@@ -39,15 +39,26 @@ Endpoints can further restrict by role with `requireRole(id, 'Role A', 'Role B')
 
 ## Original department portals
 Sales, Design, Procurement and Execution can work on the records of their original portals, as ERM
-and HRMS do. Set the seven addresses in `.env.example` (section "The original department portals")
+and HRMS do. Set the addresses in `.env.example` (section "The original department portals")
 to the servers of those portals. People then sign in to each module with the login they already
 have there, and everything is read from and saved to that portal through its own API, as that
 person. Nothing is copied, no password is kept, and no database of a portal is opened.
+
+A Managing Director signs in to Master CRM only. `src/lib/direct.js` signs this server in to each
+portal with the logins set in `MD_…` (see `.env.example`), for accounts that the database says are
+Managing Directors. Neither the logins nor the portals' tokens reach the browser. What an MD changes
+is written to `master_md_activity` under their own account.
 
 - `src/portals/<id>.js` translates between a portal's records and the module; `core.js` holds the
   sign-in and the connection, `remoteModel.js` gives the records the interface of a model.
 - An empty address leaves that module on Master CRM's own collections, as before. Records already
   in those collections are not shown while the module is connected, and are not changed.
+- Sales may keep its own records while the others are connected (its three CRM addresses empty).
+  Execution and Procurement read the handovers of the Sales Portal, so `HANDOVER_API_URL` is needed
+  then too: `src/portals/ownSales.js` sends confirmed orders there and writes their answers back.
+  An order with 2D or 3D design in its scope also raises a design request for the Design Head
+  (`src/portals/salesDesign.js`), through the Sales Portal while Design is connected. What the three
+  departments decide is written back on the order (Order Confirmation > Departments).
 - `npm run check:portals` signs in with logins you type and compares the number of records in each
   portal with what Master CRM shows. It only reads.
 

@@ -182,7 +182,7 @@ const models = {
     },
   }),
   ExecHandover: remoteModel({
-    list: async (L) => (await L.get('/sales-handovers')).handovers.map((h) => handoverOf(h, '/procurement/original/handovers')),
+    async list(L) { const rows = (await L.get('/sales-handovers')).handovers.map((h) => handoverOf(h, '/procurement/original/handovers')); await require('./ownSales').noted(rows); return rows; },
     hydrate: async (L, rows) => (rows.length === 1 ? [handoverOf((await L.get(`/sales-handovers/${enc(rows[0]._id)}`)).handover, '/procurement/original/handovers')] : rows),
   }),
   DesignRequest: remoteModel({

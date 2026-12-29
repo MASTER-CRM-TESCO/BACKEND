@@ -11,6 +11,7 @@ const { AsyncLocalStorage } = require('async_hooks');
 const { Readable } = require('stream');
 const { pipeline } = require('stream/promises');
 const { HttpError, handle } = require('../lib/crud');
+const direct = require('../lib/direct');
 
 const scope = new AsyncLocalStorage();
 const portals = {}; // filled by portals/index.js: { design: { id, name, api, login, me, models, … } }
@@ -19,22 +20,36 @@ const linked = (id) => !!portals[id] && portals[id].configured();
 const link = () => scope.getStore() || null;
 
 // ---- One person's connection to one portal ----
-function connect(portal, session, user, req) {
-  const { api } = portal, { token } = session;
+// `renew` signs in again, for a Managing Director whose sign-in this server holds (lib/direct.js).
+function connect(portal, session, user, req, renew) {
+  const { api } = portal;
   const cache = new Map();
   // `server` names another server of the same portal; the sign-in belongs to one server only.
-  const auth = (opts, server = opts.server || session.server) => ({ ...opts, token: server === session.server ? token : undefined, base: server });
+  const auth = (opts, server = opts.server || session.server) => ({ ...opts, token: server === session.server ? session.token : undefined, base: server });
+  const again = async () => {
+    forget(portal.id, session.raw);
+    const { token, raw, server } = await renew();
+    L.session = session = { ...session, token, raw, server };
+  };
   const L = {
-    id: portal.id, portal, session, user, req, models: portal.models || {},
+    id: portal.id, portal, session, user, req, renew, models: portal.models || {},
     async call(path, opts = {}) {
-      const r = await api.send(path, auth(opts));
+      let r = await api.send(path, auth(opts));
+      if (r.status === 401 && !opts.server && renew) { await again(); r = await api.send(path, auth(opts)); }
       if (r.status === 401 && !opts.server) { forget(portal.id, session.raw); throw api.ended(); }
       return api.answer(r, opts.method, path);
     },
     // Reads are shared within one request; any write starts afresh.
     get(path, server) { if (!cache.has(path)) { const p = L.call(path, { server }); p.catch(() => cache.delete(path)); cache.set(path, p); } return cache.get(path); },
     async write(method, path, body, server) { cache.clear(); try { return await L.call(path, { method, body: body || {}, server }); } finally { cache.clear(); } },
-    raw: (path, opts) => api.raw(path, auth(opts || {})),
+    async raw(path, opts = {}) {
+      const r = await api.raw(path, auth(opts));
+      if (r.status !== 401 || opts.server || !renew) return r;
+      await again();
+      // A file on its way to the portal cannot be sent twice.
+      if (opts.body) throw new HttpError(503, `${portal.name} did not take the file. Please try again.`);
+      return api.raw(path, auth(opts));
+    },
     fresh: () => cache.clear(),
   };
   return L;
@@ -77,12 +92,23 @@ function viewLink(L, person) {
   const { portal } = L;
   const session = { ...L.session, id: person.id, name: person.name, email: person.email, employeeId: person.employeeId, role: person.role, viewedBy: L.session, home: portal.serverOf && portal.serverOf(person.role) };
   const member = { _id: person.id, email: '', employeeId: '', preferences: {}, rolesIn: () => [], canAccess: () => false };
-  return connect(portal, session, personIn(L.id, member, session), L.req);
+  return connect(portal, session, personIn(L.id, member, session), L.req, L.renew);
 }
 
 const tokenOf = (req, id) => String(req.headers[`x-${id}-token`] || '').trim();
+const plain = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const samePerson = (md, s) => plain(md.name) === plain(s.name) || (!!s.email && plain(md.email) === plain(s.email));
 // This person's link to a connected module, or null when they are not signed in there.
 async function linkFor(req, id) {
+  const md = req.masterUser || req.user;
+  if (direct.has(md, id)) {
+    const open = () => direct.withToken(md, id, (raw) => identify(id, raw));
+    const session = await open(), { head } = portals[id];
+    // The portal writes the account's name on every change, so another person's account is refused.
+    if (!samePerson(md, session)) throw new HttpError(503, `The ${portals[id].name} login set for ${md.name} belongs to ${session.name}. Ask the administrator to set a login in the name or with the email of ${md.name}.`);
+    if (session.role !== head) throw new HttpError(503, `The login of ${md.name} in ${portals[id].name} is not ${/^[AEIOU]/.test(head) ? 'an' : 'a'} ${head} account. Ask the administrator to change it on the server.`);
+    return connect(portals[id], session, personIn(id, md, session), req, open);
+  }
   const raw = tokenOf(req, id);
   if (!raw) return null;
   const session = await identify(id, raw);

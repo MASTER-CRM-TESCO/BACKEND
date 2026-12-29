@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const mdActivity = require('./mdActivity');
 
 // Without JWT_SECRET a random key is used, so logins end whenever the server restarts.
 // Never fall back to a fixed key: this code is public, and anyone could sign a login with it.
@@ -31,10 +32,10 @@ const protect = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'User no longer exists or is deactivated.' });
     }
     req.user = user;
-    next();
   } catch (err) {
     return res.status(401).json({ success: false, message: 'Session expired or invalid. Please login again.' });
   }
+  return mdActivity(req, res, next);
 };
 
 // Gate a whole module router: req.user must have access to `moduleId` (or be super admin).

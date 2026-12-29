@@ -3,6 +3,13 @@
 const { num } = require('../lib/money');
 const name = (v) => (v && typeof v === 'object' ? v.name || '' : v || '');
 
+// How far the site is: Execution writes its tasks and daily updates on the handover, newest first.
+function siteOf(h) {
+  const tasks = h.executionTasks || [], [last] = h.executionUpdates || [];
+  if (!tasks.length && !last) return null;
+  return { status: last ? last.projectStatus || '' : '', percent: last && last.progressPercent != null ? last.progressPercent : null, date: last ? String(last.reportDate || '').slice(0, 10) : '', done: tasks.filter((t) => t.status === 'Done').length, total: tasks.length };
+}
+
 // `path` is where Master CRM reads the handover's files from.
 function handoverOf(h, path) {
   const d = h.details || {}, s = h.scope || {}, t = h.timeline || {}, p = h.pricing || {}, id = String(h._id || h.id);
@@ -21,6 +28,7 @@ function handoverOf(h, path) {
     activity: (h.activity || []).map((a) => ({ by: name(a.by), title: a.type === 'comment' ? 'Comment' : a.message || a.toStatus || a.type || '', text: a.type === 'comment' ? a.message || '' : '', at: a.createdAt })),
     reviewedBy: name(h.reviewedBy), reviewedAt: h.reviewedAt || null, rejectReason: h.rejectReason || '', projectId: h.projectId || '',
     procStatus: h.procStatus || 'pending', procProjectId: h.procProjectId || '', procRejectReason: h.procRejectReason || '', procReviewedBy: name(h.procReviewedBy), procReviewedAt: h.procReviewedAt || null,
+    ...(siteOf(h) ? { site: siteOf(h) } : {}),
     procHistory: (h.procHistory || []).map((x) => ({ status: x.status || '', by: name(x.by), note: x.note || '', at: x.at })),
   };
 }

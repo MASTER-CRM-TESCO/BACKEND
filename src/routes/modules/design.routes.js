@@ -42,7 +42,7 @@ crud(router, 'requests', DesignRequest, {
   },
   after: {
     update: (r) => tellDesigner(r, 'Request updated', `${r.id} · ${label(r)} was updated by the Design Head.`),
-    remove: (r) => Submittal.deleteMany({ requestId: r.id }),
+    async remove(r) { await Submittal.deleteMany({ requestId: r.id }); if (r.source === 'sales') await require('../../portals/salesDesign').gone(r.id); },
   },
 });
 

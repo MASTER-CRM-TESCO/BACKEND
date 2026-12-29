@@ -147,6 +147,8 @@ const DESIGN_STATUS = ['New', 'Assigned', 'In Progress', 'Submitted for Approval
 const design = (r) => ({ ...requestOf(r, [], `${FILES}/design-files`), projectId: r.execProjectId || '' });
 const handover = (h, projects) => { const o = handoverOf(h, `${FILES}/handovers`); return { ...o, projectId: (projects.find((p) => p.handoverId === o._id) || {}).id || '' }; };
 
+// Loaded when used: it needs the Sales models, which need the portals.
+const ownSales = () => require('./ownSales');
 const models = {
   ExecProject: remoteModel({
     extras: { assertMember: (L, name) => memberId(L, name) },
@@ -156,7 +158,7 @@ const models = {
     update: updateProject, nextId: async () => '',
   }),
   ExecHandover: remoteModel({
-    async list(L) { const [r, projects] = await Promise.all([L.get('/handovers'), L.get('/projects')]); return r.handovers.map((h) => handover(h, projects)); },
+    async list(L) { const [r, projects] = await Promise.all([L.get('/handovers'), L.get('/projects')]), rows = r.handovers.map((h) => handover(h, projects)); await ownSales().noted(rows, async (h) => ownSales().reasonIn((await L.get(`/handovers/${enc(h._id)}`)).activity)); return rows; },
     async hydrate(L, rows) {
       if (rows.length !== 1) return rows;
       const { handover: h, activity } = await L.get(`/handovers/${enc(rows[0]._id)}`), no = [...activity].reverse().find((a) => a.toStatus === 'Rejected');

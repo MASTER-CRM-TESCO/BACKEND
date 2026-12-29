@@ -12,6 +12,7 @@ const A = require('../../lib/attendance');
 const { num } = require('../../lib/money');
 const V = require('../../lib/hrmsView');
 const hrms = require('../../lib/hrmsApi');
+const direct = require('../../lib/direct');
 const { parseReport, payslipOf } = require('../../lib/payrollReport');
 const docs = require('../../lib/hrmsDocuments');
 
@@ -41,11 +42,21 @@ router.post('/forgot/reset', fields('resetToken', 'password'), handle(async (req
 }));
 
 // Everything below speaks to the original HRMS as the signed-in HR account.
-router.use((req, res, next) => { req.token = req.get('X-HRMS-Token'); req.hrms = (path, method, body, opts) => hrms.call(req.token, path, { method, body, ...opts }); next(); });
-router.get('/session', handle(async (req, res) => ok(res, { user: await hrms.account(req.token) })));
+// A Managing Director is signed in by this server (lib/direct.js), everyone else by their own token.
+router.use((req, res, next) => {
+  const md = direct.has(req.user, 'hrms'), as = (fn) => (md ? direct.withToken(req.user, 'hrms', fn) : fn(req.get('X-HRMS-Token')));
+  req.hrms = (path, method, body, opts) => as((token) => hrms.call(token, path, { method, body, ...opts }));
+  req.account = () => as(hrms.account);
+  // HRMS stores the name it is given with a decision or an announcement.
+  req.signedBy = (usual) => (md ? req.user.name : usual);
+  next();
+});
+router.get('/session', handle(async (req, res) => ok(res, { user: await req.account() })));
 router.post('/password', fields('oldPassword', 'newPassword'), loginLimiter, handle(async (req, res) => {
   if (req.body.newPassword.length < 6) throw new HttpError(400, 'The new password needs at least 6 characters.');
-  await hrms.changePassword(req.token, req.body.oldPassword, req.body.newPassword);
+  // This server signs in with that password, so changing it here would lock the Managing Directors out.
+  if (direct.has(req.user, 'hrms')) throw new HttpError(403, 'This is the HRMS login shared by the Managing Directors. Its password is changed in HRMS and on the server, by the administrator.');
+  await hrms.changePassword(req.get('X-HRMS-Token'), req.body.oldPassword, req.body.newPassword);
   res.json({ success: true });
 }));
 router.param('id', (req, res, next, id) => (/^[a-f0-9]{24}$/i.test(id) ? next() : res.status(404).json({ success: false, message: 'Record not found.' })));
@@ -340,8 +351,8 @@ router.get('/announcements/:id/files/:n', handle(async (req, res) => {
   res.send(Buffer.from(String(f.dataBase64).replace(/^data:[^,]*,/, ''), 'base64'));
 }));
 router.post('/announcements', handle(async (req, res) => {
-  const b = req.body || {}, { name } = await hrms.account(req.token);
-  ok(res, V.announcement((await req.hrms('/announcements', 'POST', { ...readNews(b), author: name, attachments: readFiles(b.attachments, []) })).data), 201);
+  const b = req.body || {}, { name } = await req.account();
+  ok(res, V.announcement((await req.hrms('/announcements', 'POST', { ...readNews(b), author: req.signedBy(name), attachments: readFiles(b.attachments, []) })).data), 201);
 }));
 router.patch('/announcements/:id', handle(async (req, res) => {
   const b = req.body || {}, o = readNews(b, true);
@@ -425,7 +436,7 @@ const answerOf = (b) => { if (!['Approved', 'Rejected'].includes(b.decision)) th
 for (const [path, [read, theirs]] of Object.entries(REQUESTS)) {
   router.get(`/${path}`, handle(async (req, res) => ok(res, await withStaff(req, await read(req)))));
   router.post(`/${path}/:id/decision`, handle(async (req, res) => {
-    const b = req.body || {}, status = answerOf(b), r = await waiting(req, read), comment = text(b.comment), body = { status, reviewedBy: 'HR' };
+    const b = req.body || {}, status = answerOf(b), r = await waiting(req, read), comment = text(b.comment), body = { status, reviewedBy: req.signedBy('HR') };
     if (r.managerStatus !== 'Approved') throw new HttpError(409, r.managerStatus === 'Rejected' ? 'The manager has rejected this request.' : 'The manager has not approved this request yet.');
     if (path === 'allowances') {
       const paid = status === 'rejected' ? 0 : b.approvedAmount === undefined ? r.approvedAmount || r.amount : Number(b.approvedAmount);
@@ -608,9 +619,9 @@ router.get('/notifications', handle(async (req, res) => {
   }));
   res.json({ success: true, data: items, unreadCount: items.filter((n) => !n.isRead).length });
 }));
-router.post('/notifications/read-all', handle(async (req, res) => { await hrms.account(req.token); await saveRead(req.user, { until: new Date().toISOString(), ids: [] }); res.json({ success: true }); }));
+router.post('/notifications/read-all', handle(async (req, res) => { await req.account(); await saveRead(req.user, { until: new Date().toISOString(), ids: [] }); res.json({ success: true }); }));
 router.patch('/notifications/:key/read', handle(async (req, res) => {
-  await hrms.account(req.token);
+  await req.account();
   const seen = readState(req.user), key = text(req.params.key, 60);
   await saveRead(req.user, { until: seen.until, ids: [...new Set([key, ...seen.ids])].slice(0, 100) });
   res.json({ success: true });

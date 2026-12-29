@@ -23,7 +23,7 @@ const siteLink = (id) => `/execution/projects?open=${id}`;
 // edited the order. Accepted handovers are left alone: the project has its own record.
 async function sendHandover(order, by) {
   const o = order.toObject ? order.toObject() : order;
-  const { _id, __v, attachments = [], ...details } = o;
+  const { _id, __v, attachments = [], siteProgress, designId, designStatus, designReason, designer, designBy, designFiles, ...details } = o;
   const old = await Handover.findOne({ ref: o.id });
   const returned = !!old && old.procStatus === 'rejected'; // Procurement sent it back to Sales
   const accepted = !!old && old.status === 'Accepted';
@@ -52,7 +52,7 @@ async function projectFor(h, by) {
     scope: [d.type, d.size, design && `Design: ${design}`].filter(Boolean).join(' · '),
     instructions: [`From Sales handover ${h.ref}`, h.salespersonName && `Salesperson: ${h.salespersonName}`, (d.contact || d.mobile) && `Contact: ${d.contact || d.mobile}`, d.leadTime && `Lead time promised: ${d.leadTime}`].filter(Boolean).join('\n'),
     startDate: d.startDate || '', dueDate: d.completionDate || '', size: d.size, projectValue: num(h.value),
-    status: 'Not Started', handoverRef: h.ref, leadId: h.leadId, handoverAttachments: h.attachments || [], createdBy: by,
+    priority: PRIORITY.includes(d.priority) ? d.priority : 'Medium', status: 'Not Started', handoverRef: h.ref, leadId: h.leadId, handoverAttachments: h.attachments || [], createdBy: by,
   });
 }
 

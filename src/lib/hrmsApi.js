@@ -1,7 +1,8 @@
 // The original Tesco HRMS, as the HR account that signed in to it. See portalApi.js.
 const crypto = require('crypto');
 const { HttpError } = require('./crud');
-const { ended, send, answer } = require('./portalApi')({ name: 'HRMS', env: 'HRMS_API_URL', code: 'HRMS_LOGIN', records: 'the HRMS records' });
+const direct = require('./direct');
+const { ended, send, answer, configured } = require('./portalApi')({ name: 'HRMS', env: 'HRMS_API_URL', code: 'HRMS_LOGIN', records: 'the HRMS records' });
 
 // The original HRMS answers most requests without looking at the token, so Master CRM has the
 // token confirmed there first. A confirmed one is trusted for a minute.
@@ -67,5 +68,8 @@ async function changePassword(token, oldPassword, newPassword) {
   return answer(r, 'POST', '/auth/change-password');
 }
 const forget = (token) => { if (token) known.delete(keyOf(token)); };
+
+// The HR account that this server uses for the Managing Directors.
+direct.register('hrms', { name: 'HRMS', configured: () => configured(), login: async (b) => (await login(b.userId, b.password)).token });
 
 module.exports = { account, call, login, sendOtp, verifyOtp, resetPassword, changePassword, forget };

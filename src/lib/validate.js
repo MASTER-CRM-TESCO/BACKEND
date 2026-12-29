@@ -5,6 +5,9 @@ const blank = (v) => v === undefined || v === null || (typeof v === 'string' && 
 const CHECKS = {
   email: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v).trim()) || 'must be a valid email address',
   phone: (v) => { const d = String(v).replace(/\D/g, ''); return (/^[\d\s()+\-/.,]+$/.test(String(v)) && d.length >= 10) || 'must be a phone number with at least 10 digits'; },
+  // An Indian mobile number, with or without +91 or 0 in front.
+  mobile: (v) => /^(91|0)?[6-9]\d{9}$/.test(String(v).replace(/\D/g, '')) || 'must be a 10-digit mobile number',
+  link: (v) => /^https?:\/\/\S+$/i.test(String(v).trim()) || 'must be a web link that starts with https://',
   amount: (v) => (Number.isFinite(Number(v)) && Number(v) >= 0) || 'must be a number, zero or more',
   positive: (v) => (Number.isFinite(Number(v)) && Number(v) > 0) || 'must be more than zero',
   date: (v) => (/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?/.test(String(v)) && !Number.isNaN(new Date(v).getTime())) || 'must be a valid date',

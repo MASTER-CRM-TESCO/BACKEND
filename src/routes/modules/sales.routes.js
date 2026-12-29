@@ -13,11 +13,20 @@ const { only } = require('../../lib/access');
 const Handover = require('../../models/execution/Handover');
 const { sendHandover } = require('../../lib/execution');
 const { sendOrder } = require('../../portals/sales');
+const ownSales = require('../../portals/ownSales');
+const salesDesign = require('../../portals/salesDesign');
+const { handoverOf } = require('../../portals/handover');
+const { waiting } = require('../../portals/files');
+const { linked, linkFor, sendFile, fileHeaders } = require('../../portals/core');
+const { pipeline } = require('stream/promises');
+const ExecProject = require('../../models/execution/Project');
+const DailyReport = require('../../models/execution/DailyReport');
 const { notify } = require('../../lib/notify');
 const { num, inr } = require('../../lib/money');
 const { ymd, hm, stamp, daysBetween } = require('../../lib/dates');
 const { LEAD_STATUS, STAGES, APPT_STATUS, stageOf, isUnassigned, movesOn } = require('../../lib/salesRules');
 
+const DESIGN_REQ = ['2D Design', '3D Design', 'Both'];
 const OFFICE = ['Sales Coordinator', 'Sales Head'];
 const isManagerOnly = (user) => only(user, 'sales', 'Sales Manager', ...OFFICE);
 // A Sales Manager works on their own records; Coordinator, Head and MD on everyone's.
@@ -337,13 +346,31 @@ router.post('/approvals/:id', headOnly, handle(async (req, res) => {
 }));
 
 // ---- Order confirmation (handover form) ----
-// Execution and Procurement get the order. While Sales is connected this goes through the Sales
-// Portal, and the order is kept even when that is not possible; the person is then told.
-async function passOn(o, req) {
-  if (!Order.remote) { await sendHandover(o, req.user.name); return null; }
-  const warning = await sendOrder(o);
+// Execution and Procurement get the order. While one of the three is connected this goes through
+// the Sales Portal, and the order is kept even when that is not possible; the person is then told.
+async function passOn(o, req, more) {
+  if (Order.remote) { const warning = await sendOrder(o); return warning ? { warning } : null; }
+  const said = [];
+  // Whichever of the two is not connected has its handovers here.
+  if (!ownSales.active() || !linked('execution') || !linked('procurement')) await sendHandover(o, req.user.name);
+  if (ownSales.active()) said.push(await ownSales.send(o, req));
+  // Without a Sales Portal sign-in nothing goes out at all, which is said once for all three.
+  if (said[0] && salesDesign.wanted(o) && !o.designId && linked('design') && !(await portalOf(req))) said[0] = said[0].replace('Execution and Procurement', 'Execution, Procurement and Design');
+  else said.push(await toDesign(o, req, more));
+  const warning = said.filter(Boolean).join(' '), waits = [ownSales.active() && !o.handoverId && 'Send handover', salesDesign.wanted(o) && !o.designId && 'Send to Design'].filter(Boolean);
+  if (warning && waits.length) notify('sales', { type: 'project', roles: ['Sales Head'], title: 'Handover waiting to be sent', message: `${o.id} · ${o.client}: open the order and choose ${waits[0]}.`, link: `/sales/order-confirmation?open=${encodeURIComponent(o.id)}` });
   return warning ? { warning } : null;
 }
+// The Design Head gets the order when 2D or 3D design is in its scope.
+async function toDesign(o, req, more) {
+  if (!salesDesign.wanted(o)) return null;
+  const warning = await ownSales.inTurn(o._id, () => salesDesign.send(o._id, req, more)), doc = await Order.findById(o._id);
+  Object.assign(o, doc.toObject ? doc.toObject() : doc);
+  return warning;
+}
+// What Design works from. A change of these is worth telling the Design Head.
+const DESIGN_FACTS = ['client', 'location', 'siteAddress', 'mapLink', 'type', 'size', 'length', 'width', 'unit', 'design2d', 'design3d', 'startDate', 'completionDate', 'designNote', 'attachments'];
+const forDesign = (o, old) => ({ changed: DESIGN_FACTS.some((k) => JSON.stringify(k === 'attachments' ? (o[k] || []).map((f) => f.id) : o[k] || '') !== JSON.stringify(k === 'attachments' ? (old[k] || []).map((f) => f.id) : old[k] || '')) });
 function settleOrder(o) {
   if (o.startDate && o.completionDate) {
     const days = daysBetween(o.startDate, o.completionDate);
@@ -357,10 +384,106 @@ function settleOrder(o) {
     o.paymentTerms = o.paymentTerms.map((t) => ({ term: String(t.term), percentage: num(t.percentage), value: Math.round(num(o.value) * num(t.percentage)) / 100, ...(t.collected ? { collected: true } : {}) }));
   }
 }
+router.get('/orders', (req, res, next) => (Order.remote ? next() : Promise.all([ownSales.refresh(req), salesDesign.refresh(req)]).then(() => next(), next)));
+const oneOrder = async (req) => {
+  const o = await Order.findOne({ $and: [byId(req.params.id), mineOrders(req)] });
+  if (!o) throw new HttpError(404, 'Record not found.');
+  return o.toObject ? o.toObject() : o;
+};
+// Sends an order whose handover could not be sent when it was confirmed.
+router.post('/orders/:id/handover', handle(async (req, res) => {
+  const doc = await oneOrder(req), r = await passOn(doc, req);
+  if (r && !doc.handoverId) throw new HttpError(409, r.warning);
+  res.json({ success: true, data: doc, ...r });
+}));
+const ownOrder = async (req) => { if (Order.remote) throw new HttpError(400, 'Use the Sales Portal for this while Sales works with the Sales CRM.'); return oneOrder(req); };
+// Sends an order to the Design Head, also one that had no design in its scope at first.
+router.post('/orders/:id/design', handle(async (req, res) => {
+  const o = await ownOrder(req), b = req.body || {}, d = String(b.design || ''), set = {};
+  if (d && !DESIGN_REQ.includes(d)) throw new HttpError(400, 'Choose 2D Design, 3D Design or Both.');
+  if (d) Object.assign(set, { design2d: d !== '3D Design', design3d: d !== '2D Design' });
+  if ('note' in b) set.designNote = String(b.note || '').trim();
+  if ('dueDate' in b) set.designDue = String(b.dueDate || '');
+  const err = check({ designDue: set.designDue }, { designDue: ['date'] }, { labels: { designDue: 'Design needed by' } });
+  if (err) throw new HttpError(400, err);
+  if (o.designId) throw new HttpError(409, `The Design Head already has ${o.designId} for this order.`);
+  if (!salesDesign.wanted({ ...o, ...set })) throw new HttpError(400, 'Choose which design is needed.');
+  if (Object.keys(set).length) { await Order.updateOne({ _id: o._id }, set); Object.assign(o, set); }
+  const warning = await toDesign(o, req);
+  if (warning && !o.designId) throw new HttpError(409, warning);
+  res.json({ success: true, data: o, ...(warning ? { warning } : {}) });
+}));
+
+// ---- Where an order stands in each department ----
+const portalOf = (req) => (linked('handover') ? linkFor(req, 'handover').catch(() => null) : null);
+const personOf = (v) => (v && typeof v === 'object' ? v.name || '' : v || '');
+router.get('/orders/:id/departments', handle(async (req, res) => {
+  const o = await ownOrder(req), through = { execution: linked('execution'), procurement: linked('procurement') }, H = await portalOf(req);
+  const here = through.execution && through.procurement ? null : await Handover.findOne({ ref: o.id });
+  // Tasks, daily updates and the history are read where they are; without a Sales Portal login only the stored state is known.
+  const there = H && o.handoverId ? await H.get(`/handovers/${encodeURIComponent(o.handoverId)}`).catch(() => null) : null;
+  const execution = through.execution
+    ? { ref: o.handoverRef || '', status: o.handoverStatus || '', reason: o.handoverReason || '', by: there ? personOf(there.handover.reviewedBy) : '', at: there ? there.handover.reviewedAt || null : null }
+    : { ref: here ? here.ref : '', status: here ? here.status : '', reason: (here && here.rejectReason) || '', by: (here && here.reviewedBy) || '', at: (here && here.reviewedAt) || null };
+  const procurement = through.procurement
+    ? { ref: o.handoverRef || '', status: o.handoverRef ? o.procStatus || 'pending' : '', reason: o.procReason || '', by: there ? personOf(there.handover.procReviewedBy) : '', at: there ? there.handover.procReviewedAt || null : null }
+    : { ref: here ? here.ref : '', status: here ? here.procStatus || 'pending' : '', reason: (here && here.procRejectReason) || '', by: (here && here.procReviewedBy) || '', at: (here && here.procReviewedAt) || null };
+  let site = o.siteProgress || null, tasks = [], updates = [], activity = [];
+  if (through.execution && there) {
+    tasks = (there.handover.executionTasks || []).map((t) => ({ title: t.title, who: t.assigneeName || '', due: t.dueDate || '', status: t.status || '' }));
+    updates = (there.handover.executionUpdates || []).slice(0, 60).map((u) => ({ date: String(u.reportDate || '').slice(0, 10), by: u.engineerName || '', status: u.projectStatus || '', percent: u.progressPercent ?? null, text: u.todayProgress || u.workCompleted || '', next: u.tomorrowPlan || '' }));
+    activity = (there.activity || []).map((a) => ({ by: personOf(a.by), from: a.by && a.by.portal === 'execution' ? 'Execution' : 'Sales', title: a.message || a.toStatus || '', at: a.createdAt }));
+    site = handoverOf(there.handover, '').site || site;
+  } else if (!through.execution && here) {
+    const p = await ExecProject.findOne({ handoverRef: here.ref });
+    if (p) {
+      tasks = (p.dailyTasks || []).map((t) => ({ title: t.title, who: t.assignee || p.engineerName || '', due: t.dueDate || '', status: t.status || '' }));
+      updates = (await DailyReport.find({ projectId: p.id }).sort({ date: -1 }).limit(60)).map((u) => ({ date: u.date || '', by: u.engineerName || '', status: u.status || '', percent: null, text: [u.workCompleted, ...(u.todaysWork || []), u.notes].filter(Boolean).join(', '), next: [...(u.tomorrowPlan || []), u.tomorrowNotes].filter(Boolean).join(', ') }));
+      site = { status: p.status, percent: null, date: updates[0] ? updates[0].date : '', done: tasks.filter((t) => t.status === 'Done').length, total: tasks.length };
+    }
+    activity = (here.activity || []).map((a) => ({ by: a.by || '', from: a.from || '', title: [a.title, a.text].filter(Boolean).join(': '), at: a.at }));
+  }
+  const wanted = salesDesign.wanted(o);
+  const design = { wanted, ref: o.designId || '', status: o.designStatus || '', reason: o.designReason || '', designer: o.designer || '', by: o.designBy || '', files: (o.designFiles || []).map((f) => ({ ...f, path: `/sales/orders/${encodeURIComponent(o.id)}/design-files/${encodeURIComponent(f.id)}` })) };
+  const missing = [through.execution || through.procurement ? !o.handoverId : !here, wanted && !o.designId];
+  res.json({ success: true, data: { execution, procurement, design, site, tasks, updates, activity, unsent: { handover: missing[0], design: missing[1] }, signIn: !H && linked('handover'), canComment: !!(through.execution ? there : here) } });
+}));
+// An approved design, for the people who may see the order.
+router.get('/orders/:id/design-files/:file', handle(async (req, res) => {
+  const o = await ownOrder(req), f = (o.designFiles || []).find((x) => x.id === req.params.file);
+  if (!f) throw new HttpError(404, 'File not found.');
+  const own = f.here || (!linked('design') && f.id);
+  if (own) { const w = await waiting({ user: req.user }, { id: own, name: f.name }, true); fileHeaders(res, w); await pipeline(w.stream(), res); return; }
+  const H = await portalOf(req);
+  if (!H) throw new HttpError(403, 'Sign in to the Sales Portal to open approved designs.');
+  // The Sales Portal opens only designs that are stored the older way. The rest arrive when the Design
+  // module is next opened in Master CRM (see salesDesign.bring).
+  const r = await H.raw(`/design-requests/files/${encodeURIComponent(f.id)}`);
+  if (r.status === 404) throw new HttpError(404, 'The Sales Portal cannot open this design. It appears here as soon as the Design team opens its module in Master CRM, or ask them for the file.');
+  await sendFile(res, '', { L: { portal: H.portal, raw: async () => r }, name: f.name });
+}));
+// A word to Execution about the handover, as in the Sales Portal.
+router.post('/orders/:id/comments', handle(async (req, res) => {
+  const o = await ownOrder(req), said = String((req.body || {}).text || '').trim();
+  if (!said) throw new HttpError(400, 'Write a comment first.');
+  if (linked('execution')) {
+    const H = await portalOf(req);
+    if (!H) throw new HttpError(403, 'Sign in to the Sales Portal to write to Execution.');
+    if (!o.handoverId) throw new HttpError(409, 'This order has not been sent to Execution yet.');
+    await H.write('POST', `/handovers/${encodeURIComponent(o.handoverId)}/comments`, { message: said });
+  } else {
+    const h = await Handover.findOne({ ref: o.id });
+    if (!h) throw new HttpError(409, 'This order has not been sent to Execution yet.');
+    await Handover.findOneAndUpdate({ ref: o.id }, { $push: { activity: { by: req.user.name, from: 'Sales', title: 'Comment from Sales', text: said, at: new Date() } } });
+    notify('execution', { roles: ['Execution Head'], type: 'handover', title: `Comment on ${o.id}`, message: `${req.user.name}: ${said}`, link: `/execution/handovers?open=${o.id}` });
+  }
+  res.status(201).json({ success: true });
+}));
 crud(router, 'orders', Order, {
-  idPrefix: () => `HO-${ymd().slice(0, 4)}`, pad: 3, taken: (ref) => Handover.findOne({ ref }), scope: mineOrders, locked: ['status'],
-  labels: { client: 'Client name', location: 'Project location', mobile: 'Mobile number', salesperson: 'Salesperson name', dateOfOrder: 'Date of order', proposalRef: 'Proposal ref no', type: 'Type of project', size: 'Project size/area', startDate: 'Start date', completionDate: 'Completion date', value: 'Quoted price', altMobile: 'Alternate mobile number' },
-  rules: { client: ['required'], location: ['required'], mobile: ['required', 'phone'], altMobile: ['phone'], siteAddress: ['required'], salesperson: ['required'], dateOfOrder: ['required', 'date'], proposalRef: ['required'], type: ['required'], size: ['required'], startDate: ['required', 'date'], completionDate: ['required', 'date'], value: ['required', 'positive'] },
+  // The Sales Portal numbers handovers HO-…, so an order that gets one there has a number of its own.
+  idPrefix: () => `${ownSales.active() ? 'PF' : 'HO'}-${ymd().slice(0, 4)}`, pad: 3, taken: (ref) => Handover.findOne({ ref }), scope: mineOrders, locked: ['status', 'handoverId', 'handoverRef', 'handoverStatus', 'handoverReason', 'procStatus', 'procReason', 'siteProgress', 'designId', 'designStatus', 'designReason', 'designer', 'designBy', 'designFiles'],
+  labels: { client: 'Client name', location: 'Project location', mobile: 'Mobile number', salesperson: 'Salesperson name', dateOfOrder: 'Date of order', proposalRef: 'Proposal ref no', type: 'Type of project', size: 'Project size/area', startDate: 'Start date', completionDate: 'Completion date', value: 'Quoted price', altMobile: 'Alternate mobile number', mapLink: 'Location map link', designDue: 'Design needed by' },
+  rules: { client: ['required'], location: ['required'], mobile: ['required', 'mobile'], altMobile: ['mobile'], mapLink: ['link'], length: ['amount'], width: ['amount'], unit: [['ft', 'm']], priority: [['Low', 'Medium', 'High', 'Urgent']], designDue: ['date'], siteAddress: ['required'], salesperson: ['required'], dateOfOrder: ['required', 'date'], proposalRef: ['required'], type: ['required'], size: ['required'], startDate: ['required', 'date'], completionDate: ['required', 'date'], value: ['required', 'positive'] },
   before: {
     async create(body, req) {
       const lead = await leadFor(body, req, true);
@@ -381,7 +504,8 @@ crud(router, 'orders', Order, {
       tell(o.manager || o.salesperson, 'project', 'Order Confirmed', `${o.client} (${o.leadId}), ${inr(o.value)}.`, '/sales/order-confirmation');
       return passOn(o, req);
     },
-    update: (o, old, req) => passOn(o, req),
+    update: (o, old, req) => passOn(o, req, forDesign(o, old)),
+    remove: (o) => (Order.remote ? null : salesDesign.drop(o.designFiles)),
   },
 });
 

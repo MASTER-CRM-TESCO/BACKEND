@@ -106,6 +106,7 @@ userSchema.methods.toSafeJSON = function () {
     access: this.access,
     modules: this.allowedModules(),
     connected: require('../portals').connected(), // modules that work on an original portal
+    ...(this.isSuperAdmin ? { direct: require('../portals').opensFor(this) } : {}), // portals this server signs an MD in to
     home: this.homeModule(),
     isActive: this.isActive,
     preferences: this.preferences || {},

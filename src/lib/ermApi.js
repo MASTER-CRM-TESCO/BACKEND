@@ -1,6 +1,7 @@
 // The original Tesco ERM, as the employee who signed in to it. See portalApi.js.
 const { HttpError } = require('./crud');
-const { ended, send, answer } = require('./portalApi')({ name: 'ERM', env: 'ERM_API_URL', code: 'ERM_LOGIN', records: 'your ERM records' });
+const direct = require('./direct');
+const { ended, send, answer, configured } = require('./portalApi')({ name: 'ERM', env: 'ERM_API_URL', code: 'ERM_LOGIN', records: 'your ERM records' });
 
 // One call as the signed-in employee.
 async function call(token, path, opts = {}) {
@@ -24,5 +25,8 @@ async function login(userId, password) {
   if (last.status === 429) throw new HttpError(429, 'Too many attempts. Please wait a few minutes and try again.');
   throw new HttpError(502, 'ERM could not sign you in just now. Please try again.');
 }
+
+// A Managing Director with an ERM account of their own is signed in to it by this server.
+direct.register('erm', { name: 'ERM', configured: () => configured(), login: async (b) => (await login(b.userId, b.password)).token });
 
 module.exports = { call, login };

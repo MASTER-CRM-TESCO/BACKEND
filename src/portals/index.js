@@ -4,9 +4,20 @@ const loginLimiter = require('../middleware/loginLimiter');
 const { handle, HttpError } = require('../lib/crud');
 const { portals, linked, linkFor, identify, enter } = require('./core');
 const { VIEWABLE, asEmployee } = require('../lib/viewing');
+const direct = require('../lib/direct');
 
 const { sales, handover } = require('./sales');
 for (const p of [require('./design'), require('./procurement'), require('./execution'), sales, handover]) portals[p.id] = p;
+
+// `head`: the portal role that sees and may do everything there, which a Managing Director needs.
+const HEAD = { design: 'Design Head', procurement: 'Accounts Manager', execution: 'Execution Head', sales: 'Sales Head', handover: 'Sales Head' };
+for (const [id, p] of Object.entries(portals)) {
+  p.head = HEAD[id];
+  direct.register(id, {
+    name: p.name, configured: () => linked(id),
+    async login(b) { const { token, r } = await p.login({ ...b, role: p.head }); if (!token) p.api.answer(r, 'POST', '/login'); return token; },
+  });
+}
 
 const view = (p, s) => ({ user: { id: s.id, name: s.name, email: s.email || '', employeeId: s.employeeId || '', role: s.role }, portal: p.name });
 
@@ -39,4 +50,7 @@ const mount = (id) => (portals[id] ? [signIn(id), enter(id), ...(VIEWABLE[id] ? 
 // The modules that work on an original portal, for the browser: it shows their sign-in first.
 const connected = () => Object.keys(portals).filter(linked);
 
-module.exports = { mount, connected, signIn };
+// Those that open for this person without a sign-in of their own: a Managing Director's.
+const opensFor = (user) => direct.listFor(user);
+
+module.exports = { opensFor, mount, connected, signIn };

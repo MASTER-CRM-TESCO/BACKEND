@@ -1,4 +1,4 @@
-// Design requests: raised in the Design, Execution or Procurement module, worked on by the
+// Design requests: raised in the Design, Execution or Procurement module or by a Sales order, worked on by the
 // design team, and decided by the Design Head. The module that raised one hears the outcome.
 const DesignRequest = require('../models/design/DesignRequest');
 const { freeId, HttpError } = require('./crud');
@@ -23,6 +23,7 @@ const tellDesigner = (r, title, message, type = 'task') => (r.assignedDesigner &
 const PAGES = { execution: '/execution/design-requests', procurement: '/procurement/projects' };
 // Whoever raised the request hears the outcome. In Execution so do the Head and the site's member.
 async function tellSource(r, title, message) {
+  if (r.source === 'sales') return require('../portals/salesDesign').noted([r]);
   if (!PAGES[r.source]) return;
   const site = r.source === 'execution', n = { type: 'design', title, message, link: `${PAGES[r.source]}?open=${site ? r.id : r.projectId || ''}` };
   await notify(r.source, { userName: r.sourceUser, ...(site ? { roles: ['Execution Head'] } : {}), ...n });

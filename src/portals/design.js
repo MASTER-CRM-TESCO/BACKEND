@@ -12,6 +12,8 @@ const { RULES, LABELS, PRIORITY } = require('../lib/designRequests');
 const text = (v) => String(v ?? '').trim();
 const enc = encodeURIComponent;
 const ROLES = { design_head: 'Design Head', design_team: 'Design Team' };
+// Loaded when needed: it uses this file as well.
+const salesDesign = () => require('./salesDesign');
 const isHead = (L) => L.session.role === 'Design Head';
 
 // ---- The Design CRM's fields in Master CRM's words ----
@@ -72,9 +74,9 @@ const kind = (name) => KIND[String(name).split('.').pop().toLowerCase()] || 'Fil
 
 const models = {
   DesignRequest: remoteModel({
-    async list(L) { const [rows, revs] = await Promise.all([L.get('/requests'), L.get('/revisions')]); return rows.map((r) => seenBy(L, requestOf(r, revs))); },
+    async list(L) { const [rows, revs] = await Promise.all([L.get('/requests'), L.get('/revisions')]); const all = rows.map((r) => requestOf(r, revs)); await salesDesign().noted(all); return all.map((r) => seenBy(L, r)); },
     update: editRequest,
-    remove: (L, r) => L.write('DELETE', `/requests/${enc(r.id)}`),
+    async remove(L, r) { await L.write('DELETE', `/requests/${enc(r.id)}`); if (r.source === 'sales') await salesDesign().gone(r.id); },
   }),
   DesignSubmittal: remoteModel({
     remove: async () => {}, // the portal keeps what was handed in, also after its request is deleted
@@ -124,8 +126,9 @@ async function load(L, id) {
 }
 const act = (fn, status) => handle(async (req, res) => {
   const L = link(), r = await load(L, req.params.id);
-  const doc = await fn(L, r, req.body || {});
-  send(res, seenBy(L, requestOf(doc, await L.get('/revisions'))), status);
+  const doc = requestOf(await fn(L, r, req.body || {}), await L.get('/revisions'));
+  await salesDesign().noted([doc]);
+  send(res, seenBy(L, doc), status);
 });
 const path = (r, x) => `/requests/${enc(r.id)}/${x}`;
 
