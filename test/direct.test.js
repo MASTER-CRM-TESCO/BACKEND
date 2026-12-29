@@ -39,7 +39,7 @@ const setMd = (o) => { for (const k of Object.keys(process.env)) if (/^MD_/.test
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   process.env.DESIGN_API_URL = `http://127.0.0.1:${server.address().port}`;
   const hash = await bcrypt.hash('x', 4);
-  for (const [name, email, md, access] of [['Vimal', 'vimal@x.com', true, []], ['Other MD', 'other@x.com', true, []], ['Asha', 'asha@x.com', false, [{ module: 'design', role: 'Design Head' }]], ['Sam', 'sam@x.com', false, [{ module: 'sales', role: 'Sales Head' }]]]) {
+  for (const [name, email, md, access] of [['Vimal', 'vimal@x.com', true, []], ['Other MD', 'other@x.com', true, []], ['Asha', 'asha@x.com', false, [{ module: 'design', role: 'Design Head' }, { module: 'execution', role: 'Execution Team' }]], ['Sam', 'sam@x.com', false, [{ module: 'sales', role: 'Sales Head' }]]]) {
     const u = new User({ name, email, password: 'x', access, isSuperAdmin: md }); u.password = hash; u.isActive = true; users.push(u);
   }
   const as = async (email) => { const u = users.find((x) => x.email === email), r = { token: signToken(u), user: u.toSafeJSON() }; return { user: r.user, get: (p, h = {}) => request(app).get(`/api${p}`).set({ Authorization: `Bearer ${r.token}`, ...h }) }; };
@@ -47,6 +47,8 @@ const setMd = (o) => { for (const k of Object.keys(process.env)) if (/^MD_/.test
   setMd({});
   let md = await as('vimal@x.com');
   ok('without a login set, the MD signs in as before', (await md.get('/design/session')).body.code === 'DESIGN_LOGIN' && md.user.direct.length === 0);
+
+  ok('and is told what is missing', md.user.setup.design.join() === 'MD_1_LOGIN,MD_1_PORTAL_PASSWORD');
 
   setMd({ MD_1_LOGIN: 'Vimal@x.com', MD_1_PORTAL_PASSWORD: 'portal-pass' });
   md = await as('vimal@x.com');

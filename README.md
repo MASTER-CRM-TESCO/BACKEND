@@ -51,6 +51,8 @@ and never stored, and no Master CRM account is made: `master_portal_people` only
 portals took a login, so the next sign-in is quicker. The session ends when that portal no longer
 accepts the person (checked once a minute). Passwords of Master CRM accounts work for Managing
 Directors, and for others only while a module of theirs is not connected.
+Nobody is asked for a second login: a password that only the ERM takes, or a department that does not
+answer, is said on the main login page, and a session without a portal sign-in ends.
 Execution and the Sales Portal take 20 sign-ins in 15 minutes from this server, so they are asked last.
 
 A Managing Director signs in to Master CRM only. `src/lib/direct.js` signs this server in to each
@@ -76,7 +78,10 @@ A Managing Director adds employees with their department and role (`src/routes/u
 A department opens only when the portal confirms the login **and** the role there is the one given
 here (`src/lib/employees.js`), and this is checked again on every request. Portal passwords are
 checked when entered and never stored; Managing Directors and people of a department without a portal
-have a hashed Master CRM password. Nothing here changes an account in an original portal. Collections:
+have a hashed Master CRM password. A Managing Director can change every detail at any time. When an
+email, username, Employee ID or portal login already belongs to another account, the answer is 409
+`CONFLICT` with that account, and `resolve` says whether to move, swap or merge
+(`src/lib/conflicts.js`). A role that the portal does not confirm is saved with a `warning`. Nothing here changes an account in an original portal. Collections:
 `master_users`, `master_user_log` (audit log) and `master_settings`.
 
 ## API (foundation)

@@ -38,9 +38,9 @@ router.post('/login', addressLimiter, mainLimiter, handle(async (req, res) => {
     throw e;
   }
   if (!r) throw new HttpError(401, 'Invalid credentials.');
-  const session = { user: r.user, via: r.via, account: r.account, grants: r.grants, more: r.more };
+  const session = { user: r.user, via: r.via, account: r.account, grants: r.grants };
   const me = new portalLogin.PortalUser(r.person, session);
-  return res.json({ success: true, message: 'Login successful', token: signToken(me, session), home: me.homeModule(), user: me.toSafeJSON(), sessions: r.sessions, ...(r.unchecked.length ? { unchecked: r.unchecked } : {}) });
+  return res.json({ success: true, message: 'Login successful', token: signToken(me, session), home: me.homeModule(), user: me.toSafeJSON(), sessions: r.sessions, ...(r.unchecked.length ? { unchecked: r.unchecked } : {}), ...(r.other.length ? { other: r.other } : {}) });
 }));
 
 // POST /api/auth/logout  — the token is not accepted afterwards

@@ -4,8 +4,10 @@ process.env.JWT_SECRET = 'test-secret';
 const request = require('supertest');
 const User = require('../src/models/User');
 const users = [];
-const matches = (u, c) => Object.entries(c).every(([k, v]) => (k === 'portal' ? (u.portal || []).some((l) => v.$elemMatch.door.$in.includes(l.door) && l.id === v.$elemMatch.id) : v instanceof RegExp ? v.test(u[k] || '') : k === '_id' ? String(u._id) !== String(v.$ne) : u[k] === v));
+const matches = (u, c) => Object.entries(c).every(([k, v]) => (k === 'portal' ? (u.portal || []).some((l) => v.$elemMatch.door.$in.includes(l.door) && l.id === v.$elemMatch.id) : v instanceof RegExp ? v.test(u[k] || '') : k === '_id' ? !(v.$nin || [v.$ne]).map(String).includes(String(u._id)) : u[k] === v));
 User.findOne = (q) => { const { $or, ...rest } = q, u = users.find((x) => ($or || [{}]).some((c) => matches(x, c)) && matches(x, rest)) || null, p = Promise.resolve(u); p.select = () => p; return p; };
+User.find = (q) => { const { $or, ...rest } = q; return Promise.resolve(users.filter((x) => ($or || [{}]).some((c) => matches(x, c)) && matches(x, rest))); };
+User.countDocuments = () => Promise.resolve(1);
 User.findById = (id) => Promise.resolve(users.find((u) => String(u._id) === String(id)) || null);
 User.prototype.save = async function () { return this; };
 
@@ -43,6 +45,8 @@ const refused = (fn) => { try { fn(); return ''; } catch (e) { return `${e.statu
   ok('only a Managing Director manages users', sent.every((r) => r.status === 403), sent.map((r) => r.status));
   let r = await request(app).post('/api/users').set(as(md)).send({ name: 'Asha B', employeeId: 't1', email: 'b@x.com', password: 'x'.repeat(8), access: asha.access });
   ok('an Employee ID is used once', r.status === 409 && /Asha/.test(r.body.message), r.body);
+  ok('and the answer shows whose it is, without secrets', r.body.code === 'CONFLICT' && r.body.conflicts[0].other.employeeId === 'T1' && r.body.conflicts[0].fields[0].field === 'employeeId' && !/password|token/i.test(JSON.stringify(r.body)), r.body);
+  r = await request(app).patch(`/api/users/${tom._id}`).set(as(md)).send({ employeeId: 'T1', email: 'tom@x.com', resolve: [{ id: String(asha._id), action: 'move', fields: ['email'] }] }); ok('an answer to another question does not count', r.status === 409 && tom.employeeId === 'T2', r.body);
   r = await request(app).patch(`/api/users/${md._id}`).set(as(md)).send({ isActive: false }); ok('nobody closes their own access', r.status === 400);
   const before = as(md); md.sessionsFrom = new Date(Date.now() + 5); ok('a reset ends earlier sessions', (await request(app).get('/api/auth/me').set(before)).status === 401);
 

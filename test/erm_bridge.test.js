@@ -43,7 +43,7 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const url = `http://127.0.0.1:${server.address().port}`;
   const hash = await bcrypt.hash('x', 4);
-  for (const [email, access] of [['sales@x.com', [{ module: 'sales', role: 'Sales Head' }]], ['none@x.com', []]]) {
+  for (const [email, access] of [['sales@x.com', [{ module: 'sales', role: 'Sales Head' }]], ['none@x.com', [{ module: 'design', role: 'Design Team' }]]]) {
     const u = new User({ name: email, email, employeeId: email, password: 'x', access }); u.password = hash; u.isActive = true; users.push(u);
   }
   const as = async (email) => {
@@ -61,7 +61,7 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
   ok('Master CRM login comes first', (await request(app).post('/api/erm/login').send({ userId: 'E1', password: 'right' })).status === 401);
   const a = await login('E1', 'right');
   ok('existing ID and password', a.status === 200 && a.body.data.token === 'tok-a');
-  ok('for every role, also without any module', (await login('e2', 'right', none)).body.data.token === 'tok-b');
+  ok('for every role', (await login('e2', 'right', none)).body.data.token === 'tok-b');
   const wrong = await login('E1', 'wrong');
   ok('wrong password', wrong.status === 401 && wrong.body.message === 'Invalid credentials');
   ok('account without a password', /no password set/i.test((await login('E3', 'x')).body.message));

@@ -56,7 +56,7 @@ function admit(user, ins) {
   if (!right.length) throw new HttpError(403, `Your login is correct, but Master CRM has you in ${user.access.map((g) => nameOf(g.module)).join(' and ')}. Please log in with your account there, or ask a Managing Director to correct your department.`);
   for (const a of right) {
     const link = linkOf(user, a.door);
-    if (link && link.id !== String(a.id)) throw new HttpError(403, `Your login in ${nameOf(a.module)} belongs to another account than the one that was checked for you. Please ask a Managing Director to reset your login.`);
+    if (link && !link.loose && link.id !== String(a.id)) throw new HttpError(403, `Your login in ${nameOf(a.module)} belongs to another account than the one that was checked for you. Please ask a Managing Director to reset your login.`);
   }
   return right;
 }
@@ -64,8 +64,8 @@ const linkOf = (user, door) => (user.portal || []).find((l) => l.door === door);
 
 // The first login after a Managing Director added someone without a check, and every later one.
 async function loggedIn(user, ins) {
-  const fresh = ins.filter((a) => a.module && (a.module !== 'erm' || !user.access.some((g) => g.module !== 'erm')) && !linkOf(user, a.door));
-  if (fresh.length) user.portal = [...(user.portal || []), ...fresh.map((a) => ({ door: a.door, id: String(a.id), at: new Date() }))];
+  const fresh = ins.filter((a) => a.module && (a.module !== 'erm' || !user.access.some((g) => g.module !== 'erm')) && (linkOf(user, a.door) || { loose: true }).loose);
+  if (fresh.length) user.portal = [...(user.portal || []).filter((l) => !fresh.some((a) => a.door === l.door)), ...fresh.map((a) => ({ door: a.door, id: String(a.id), role: a.role, at: new Date() }))];
   user.lastLoginAt = new Date();
   await user.save({ validateBeforeSave: false }).catch((e) => { if (e.code !== 11000) throw e; });
 }

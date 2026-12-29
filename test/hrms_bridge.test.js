@@ -52,7 +52,7 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
 (async () => {
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const hash = await bcrypt.hash('x', 4);
-  for (const [email, access] of [['hr@x.com', [{ module: 'hrms', role: 'HR Admin' }]], ['sales@x.com', [{ module: 'sales', role: 'Sales Head' }]]]) {
+  for (const [email, access] of [['hr@x.com', [{ module: 'hrms', role: 'HR Admin' }, { module: 'design', role: 'Design Team' }]], ['sales@x.com', [{ module: 'sales', role: 'Sales Head' }]]]) {
     const u = new User({ name: email, email, employeeId: email, password: 'x', access }); u.password = hash; u.isActive = true; users.push(u);
   }
   const as = async (email) => {

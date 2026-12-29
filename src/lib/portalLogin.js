@@ -129,7 +129,7 @@ const fresh = (at, age) => !!at && Date.now() - new Date(at).getTime() < age;
 const nameOf = (door) => ({ erm: 'ERM', hrms: 'HRMS' }[door.portal] || portals[door.portal].name);
 const names = (answers) => [...new Set(answers.map((a) => nameOf(a.door)))].join(' and ');
 
-// Signs a person in. Returns { person, via, grants, more, sessions, unchecked } or throws the reason why not.
+// Signs a person in. Returns { person, via, grants, sessions, unchecked, other } or throws the reason why not.
 // `added`: the account that a Managing Director made for this login, if any.
 async function signIn(typed, password, added) {
   const login = String(typed).trim(), key = login.toLowerCase();
@@ -178,6 +178,24 @@ async function signIn(typed, password, added) {
   if (!user && await employees.registeredOnly()) throw new HttpError(403, 'Your login is correct, but you have not been added to Master CRM yet. Please ask a Managing Director to add you.');
   if (user) { const right = employees.admit(user, ins.map(as)).map((a) => a.door); ins = ins.filter((a) => right.includes(a.door.id)); }
 
+  // One login has to open the person's own department. The ERM often knows the same email with another
+  // password, and that alone would lead to a module that asks for a login again. So this is said here.
+  const theirDepartments = user ? user.access.map((g) => g.module) : Object.entries(links).filter(([id, l]) => doorOf[id] && fresh(l.at, 2 * MONTH)).map(([id]) => doorOf[id].module);
+  const missing = [...new Set(theirDepartments)].filter((m) => departments(m) && connectedTo(m) && !ins.some((a) => a.door.module === m)).map((m) => {
+    const of = answers.filter((a) => a.door.module === m), at = ['blocked', 'down', 'busy'].map((s) => of.find((a) => a.state === s)).find(Boolean);
+    return { name: nameOf(DOORS.find((d) => d.module === m)), state: at ? at.state : 'no', message: at && at.message };
+  });
+  const list = (...states) => missing.filter((m) => states.includes(m.state)).map((m) => m.name);
+  if (missing.length && !ins.some((a) => departments(a.door.module))) {
+    const down = list('down'), busy = list('busy'), no = list('no'), blocked = missing.find((m) => m.state === 'blocked');
+    if (down.length) throw new HttpError(503, `${down.join(' and ')} did not answer, so your department could not be opened. It may be starting up. Please try again in a minute.`);
+    if (busy.length) throw new HttpError(429, `${busy.join(' and ')} has had too many sign-ins, so your department could not be opened. Please try again in 15 minutes.`);
+    if (user && blocked) throw new HttpError(403, blocked.message || `Your account is not active in ${blocked.name}.`);
+    if (user && no.length) throw new HttpError(401, `This is your ERM password. To open your department, log in with your ${no.join(' or ')} password.`);
+  }
+  // Departments that today's login does not open. They are not in the menu, and the person is told.
+  const other = list('no'), later = list('down', 'busy');
+
   // Sales hands its orders over through the Sales Portal, which has logins of its own.
   const sales = ins.find((a) => a.door.module === 'sales'), hand = doorOf.handover;
   let handover;
@@ -187,7 +205,8 @@ async function signIn(typed, password, added) {
     if (handover.state === 'in') ins.push(handover);
   }
 
-  const main = ins[0], { person } = main, via = main.door.portal;
+  const main = ins[0], { person } = main, via = main.door.portal, sessions = await sessionsFor(ins);
+  if (!sessions[via]) throw new HttpError(503, `${nameOf(main.door)} did not answer, so it could not be opened. Please try again in a minute.`);
   const saved = await remember(key, person, main, ins, answers);
   if (user) await employees.loggedIn(user, ins.map(as));
   const held = ins.filter((a) => a.door.module), has = (m) => held.some((a) => a.door.module === m);
@@ -197,12 +216,9 @@ async function signIn(typed, password, added) {
     user: user ? String(user._id) : undefined,
     account: { name: person.name, email: person.email || (email ? key : '') || (user && user.email) || '', employeeId: person.employeeId || (user && user.employeeId) || '', title: person.title || '' },
     grants: held.map((a) => ({ module: a.door.module, role: a.person.role })),
-    // Portals where this login worked before and today's password did not: they stay in the menu and
-    // open with that portal's own login page. Nothing is shown there before someone has signed in.
-    // For an employee who was added, those are the other departments they were given.
-    more: user ? user.access.filter((g) => g.module !== 'erm' && !has(g.module) && connectedTo(g.module)).map((g) => ({ module: g.module, role: g.role })) : Object.entries(links).filter(([id, l]) => doorOf[id]?.module && departments(doorOf[id].module) && !has(doorOf[id].module) && connectedTo(doorOf[id].portal) && fresh(l.at, 2 * MONTH) && !answers.some((a) => a.door.id === id && a.state === 'blocked')).map(([id, l]) => ({ module: doorOf[id].module, role: l.role })),
-    sessions: await sessionsFor(ins),
-    unchecked: has('erm') && held.length === 1 ? [...new Set(answers.filter((a) => ['busy', 'down'].includes(a.state)).map((a) => nameOf(a.door)))] : [],
+    other,
+    sessions,
+    unchecked: [...new Set([...later, ...(has('erm') && held.length === 1 ? answers.filter((a) => ['busy', 'down'].includes(a.state)).map((a) => nameOf(a.door)) : [])])],
   };
 }
 
@@ -256,7 +272,7 @@ async function userOf(s, req) {
   })]);
   if (!saved || (now && !ids.includes(now.id))) throw ended();
   let grants = s.grants.filter((g) => connectedTo(g.module)).map((g) => (now && g.module === portal && ids.length === 1 ? { module: g.module, role: now.role } : g));
-  let more = s.more.filter((g) => connectedTo(g.module));
+  if (s.more && s.more.length) throw ended(); // a login of before, which would ask for another one
   // Added, changed or deactivated in Master CRM meanwhile: that applies at once.
   const user = s.user ? await User.findById(s.user) : await employees.find([{ doors: DOORS.filter((d) => d.portal === portal).map((d) => d.id), id: ids[0], email: s.account.email }]);
   if (s.user && !user) throw ended();
@@ -265,24 +281,23 @@ async function userOf(s, req) {
     if (user.isSuperAdmin || !user.isActive || employees.ended(user, s.at)) throw ended();
     const had = grants.some((g) => departments(g.module));
     grants = grants.filter((g) => employees.holds(user, g.module, g.role));
-    more = more.filter((g) => user.access.some((x) => x.module === g.module));
     if (!grants.length || (had && !grants.some((g) => departments(g.module)))) throw ended();
   }
-  return new PortalUser(saved, { ...s, grants, more });
+  return new PortalUser(saved, { ...s, grants });
 }
 
 // Has the same methods as an account of Master CRM (models/User), and never more than its grants.
 class PortalUser {
-  constructor(saved, { account: a, grants, more, via }) {
-    Object.assign(this, { _id: saved._id, ...a, access: grants, more, via: via.portal, isSuperAdmin: false, isActive: true, preferences: saved.preferences || {}, lastLoginAt: saved.lastLoginAt, saved });
+  constructor(saved, { account: a, grants, via }) {
+    Object.assign(this, { _id: saved._id, ...a, access: grants, via: via.portal, isSuperAdmin: false, isActive: true, preferences: saved.preferences || {}, lastLoginAt: saved.lastLoginAt, saved });
   }
 
   canAccess(moduleId, role) {
     if (moduleId === 'erm' && !role) return true;
-    return this.access.some((g) => g.module === moduleId && (!role || g.role === role)) || (!role && this.more.some((g) => g.module === moduleId));
+    return this.access.some((g) => g.module === moduleId && (!role || g.role === role));
   }
 
-  allowedModules() { return [...new Set([...this.access, ...this.more].map((g) => g.module).concat('erm'))]; }
+  allowedModules() { return [...new Set(this.access.map((g) => g.module).concat('erm'))]; }
 
   rolesIn(moduleId) { return this.access.filter((g) => g.module === moduleId).map((g) => g.role); }
 
@@ -298,7 +313,7 @@ class PortalUser {
     const { via } = this;
     return {
       id: this._id, name: this.name, email: this.email, employeeId: this.employeeId, designation: this.title || this.access[0].role, isSuperAdmin: false,
-      access: this.access, more: this.more, modules: this.allowedModules(), connected: require('../portals').connected(), home: this.homeModule(),
+      access: this.access, modules: this.allowedModules(), connected: require('../portals').connected(), home: this.homeModule(),
       via, viaName: nameOf({ portal: via }), isActive: true, preferences: this.preferences, lastLoginAt: this.lastLoginAt,
     };
   }
@@ -314,36 +329,55 @@ function leave(user, req) {
 // ---- When a Managing Director adds someone or resets their login ----
 // Asks the portals of `access` whether this login is right and has the role that is being given.
 // Returns { links, person, warning }, or throws what is wrong. The password goes no further.
-async function check(typed, password, access) {
+async function check(typed, password, access, { lenient } = {}) {
   const login = String(typed).trim(), key = login.toLowerCase(), work = access.filter((g) => departments(g.module));
   const roles = (work.length ? work : access).filter((g) => connectedTo(g.module));
   const doorFor = (g) => DOORS.find((d) => d.module === g.module && (g.module !== 'sales' || d.id === `sales-${g.role.split(' ')[1].toLowerCase()}`));
   const one = (door, role) => [door, mayAsk(door, key, true) ? ask(door, login, password, { role }) : Promise.resolve({ door, state: 'busy' })];
   const answers = await gather(roles.map((g) => one(doorFor(g), g.role)));
-  const links = [], open = [];
+  const links = [], open = [], notes = [];
+  // Why this login cannot be saved like this, or, when it is saved anyway, what that means.
+  const stop = (status, why, note) => { if (!lenient) throw new HttpError(status, why); notes.push(note || why); };
   let person = null;
   for (const [i, g] of roles.entries()) {
     const a = answers[i], name = nameOf(a.door);
     if (a.state === 'in') {
       const p = a.person;
-      if (p.role !== g.role) throw new HttpError(400, `This login is correct, but its role in ${name} is ${p.role}, not ${g.role}. Choose ${p.role} here, or have the role changed in ${name} first.`);
-      if (a.door.id === 'erm' && !(key.includes('@') ? same(p.email, key) : same(p.employeeId, key))) throw new HttpError(400, `Enter the exact email or Employee ID of this person's ERM profile as the username.`);
-      links.push({ door: a.door.id, id: String(p.id), at: new Date() });
+      if (p.role !== g.role) stop(400, `This login is correct, but its role in ${name} is ${p.role}, not ${g.role}. Choose ${p.role} here, or have the role changed in ${name} first.`, otherRole(name, p.role, g.role));
+      if (a.door.id === 'erm' && !(key.includes('@') ? same(p.email, key) : same(p.employeeId, key))) { stop(400, `Enter the exact email or Employee ID of this person's ERM profile as the username.`, 'The ERM did not confirm this login: the username is not the exact email or Employee ID of their ERM profile.'); continue; }
+      links.push({ door: a.door.id, id: String(p.id), role: p.role, at: new Date() });
       person ||= { ...p, portalName: name };
       continue;
     }
-    if (a.state === 'blocked') throw new HttpError(400, a.message ? `${name}: ${a.message}` : `This account is not active in ${name}.`);
+    if (a.state === 'blocked') { stop(400, a.message ? `${name}: ${a.message}` : `This account is not active in ${name}.`, `This account is not active in ${name}, so it does not open until it is activated there.`); continue; }
     if (a.state === 'no' && g.module === 'sales') {
       // The three Sales portals only know their own people, so the others can tell which role it is.
       const others = await gather(DOORS.filter((d) => d.module === 'sales' && d !== a.door).map((d) => one(d))), at = others.find((x) => x.state === 'in');
-      if (at && !roles.some((r) => r.role === at.person.role)) throw new HttpError(400, `This login is correct, but its role in ${name} is ${at.person.role}, not ${g.role}. Choose ${at.person.role} here, or have the role changed in ${name} first.`);
+      if (at && !roles.some((r) => r.role === at.person.role)) { stop(400, `This login is correct, but its role in ${name} is ${at.person.role}, not ${g.role}. Choose ${at.person.role} here, or have the role changed in ${name} first.`, otherRole(name, at.person.role, g.role)); continue; }
     }
     if (i > 0) { open.push(name); continue; }
-    if (a.state === 'busy') throw new HttpError(429, `${name} has had too many sign-ins, so this login could not be checked. Nothing was saved. Please try again in 15 minutes.`);
-    if (a.state === 'down') throw new HttpError(503, `${name} did not answer, so this login could not be checked. Nothing was saved. It may be starting up. Please try again in a minute.`);
-    throw new HttpError(400, `${name} did not accept this username and password. Enter the login this person uses in ${name}. Nothing was saved.`);
+    const later = `could not be checked now. It is checked when the employee next logs in.`;
+    if (a.state === 'busy') { stop(429, `${name} has had too many sign-ins, so this login could not be checked. Nothing was saved. Please try again in 15 minutes.`, `${name} has had too many sign-ins, so the login ${later}`); continue; }
+    if (a.state === 'down') { stop(503, `${name} did not answer, so this login could not be checked. Nothing was saved. It may be starting up. Please try again in a minute.`, `${name} did not answer, so the login ${later}`); continue; }
+    stop(400, `${name} did not accept this username and password. Enter the login this person uses in ${name}. Nothing was saved.`, `${name} did not accept this username and password, so the login is not confirmed. The employee can log in only with the username and password they have in ${name}.`);
   }
-  return { links, person, warning: open.length ? `Saved. ${[...new Set(open)].join(' and ')} did not confirm this login yet, so it asks for its own login when the employee opens it.` : '' };
+  if (open.length) notes.push(`${[...new Set(open)].join(' and ')} did not confirm this login yet, so it opens only when the employee logs in with the password they have there.`);
+  return { links, person, warning: notes.length ? `Saved. ${notes.join('\n')}` : '' };
+}
+const otherRole = (name, there, here, has = 'has') => `In ${name} this person ${has} the role ${there}, and now ${here} in Master CRM. Both have to be the same: until the role is changed in ${name} too, or back here, Master CRM does not open ${name} for them.`;
+
+// What the portals said at this person's earlier logins, against the roles they have here now.
+// before: the grants and links from before the change.
+async function roleNotes(user, before, links) {
+  const { email, username, portal } = user, who = [...(email ? [{ email }] : []), ...(username ? [{ logins: username }] : []), ...portal.map((l) => ({ [`links.${l.door}.id`]: l.id }))];
+  const linked = (p) => portal.some((l) => (p.links[l.door] || {}).id === l.id), people = who.length ? (await PortalPerson.find({ $or: who })).filter((p) => linked(p) || !email || !p.email || p.email === email) : [];
+  const out = [], waiting = [];
+  for (const g of user.access.filter((x) => departments(x.module) && connectedTo(x.module))) {
+    const name = nameOf(DOORS.find((d) => d.module === g.module)), there = [...new Set([...links.map((l) => [l.door, l]), ...people.flatMap((p) => Object.entries(p.links))].filter(([id, l]) => l && l.role && doorOf[id] && doorOf[id].module === g.module).map(([, l]) => l.role))];
+    if (there.length && !there.includes(g.role)) out.push(otherRole(name, there.join(' and '), g.role, 'had'));
+    else if (!there.length && !before.some((b) => b.module === g.module && b.role === g.role)) waiting.push(`${name} opens at their next login, if their account there has the role ${g.role}.`);
+  }
+  return [...out, ...waiting];
 }
 
 // A Master CRM password of someone who is not a Managing Director is needed only while one of
@@ -352,4 +386,4 @@ const modulesOf = (user) => (user.access.length ? user.access.map((g) => g.modul
 const needsOwnPassword = (user) => user.isSuperAdmin || modulesOf(user).some((m) => !connectedTo(m));
 const portalNames = (user) => [...new Set(modulesOf(user))].map((m) => (m === 'erm' || m === 'hrms' ? MODULES[m].id.toUpperCase() : portals[m].name)).join(' or ');
 
-module.exports = { check, DOORS, signIn, userOf, PortalUser, leave, needsOwnPassword, portalNames, connectedTo, reset: () => { asked = []; seen.clear(); } };
+module.exports = { roleNotes, check, DOORS, signIn, userOf, PortalUser, leave, needsOwnPassword, portalNames, connectedTo, reset: () => { asked = []; seen.clear(); } };

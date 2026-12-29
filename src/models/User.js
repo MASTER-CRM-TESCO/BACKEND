@@ -19,7 +19,7 @@ const userSchema = new mongoose.Schema(
     // Not everyone has a company email; those people sign in with a username or employee ID.
     email: { type: String, lowercase: true, trim: true, set: (v) => v || undefined },
     username: { type: String, unique: true, sparse: true, lowercase: true, trim: true, set: (v) => v || undefined },
-    employeeId: { type: String, unique: true, sparse: true, trim: true },
+    employeeId: { type: String, unique: true, sparse: true, trim: true, set: (v) => v || undefined },
     phone: { type: String, trim: true },
     designation: { type: String, trim: true },
     department: { type: String, trim: true },
@@ -28,7 +28,9 @@ const userSchema = new mongoose.Schema(
     // portal have none: their portal checks it (lib/portalLogin.js).
     password: { type: String, minlength: 6, select: false },
     // The portal accounts that were confirmed as this person's: door (see lib/portalLogin.js) and id.
-    portal: { type: [{ _id: false, door: String, id: String, at: Date }], default: [] },
+    // role: what they were there when it was last confirmed.
+    // `loose`: their email was changed since, so a login with the new one may be another account there.
+    portal: { type: [{ _id: false, door: String, id: String, role: String, at: Date, loose: Boolean }], default: [] },
     sessionsFrom: { type: Date }, // logins from before are not accepted any more
 
     // Central access control:
@@ -117,7 +119,7 @@ userSchema.methods.toSafeJSON = function () {
     access: this.access,
     modules: this.allowedModules(),
     connected: require('../portals').connected(), // modules that work on an original portal
-    ...(this.isSuperAdmin ? { direct: require('../portals').opensFor(this) } : {}), // portals this server signs an MD in to
+    ...(this.isSuperAdmin ? { direct: require('../portals').opensFor(this), setup: require('../portals').missingFor(this) } : {}), // portals this server signs an MD in to
     home: this.homeModule(),
     isActive: this.isActive,
     preferences: this.preferences || {},

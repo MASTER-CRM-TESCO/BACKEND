@@ -31,6 +31,18 @@ function loginOf(user, id) {
   return null;
 }
 const has = (user, id) => !!loginOf(user, id);
+// What still has to be set on this server before a module opens for this MD: { module: [names] }.
+function missingFor(user) {
+  const out = {}, all = [...Array(MAX_MDS)].map((_, i) => `MD_${i + 1}`), login = (me) => env(`${me}_LOGIN`).toLowerCase();
+  const mine = all.find((me) => login(me) && login(me) === String(user.email || '').toLowerCase()), me = mine || all.find((x) => !login(x));
+  if (!user.isSuperAdmin || !me) return out;
+  for (const id of Object.keys(doors)) {
+    if (!doors[id].configured() || loginOf(user, id)) continue;
+    const keys = id === 'hrms' ? ['MD_HRMS_USER', 'MD_HRMS_PASSWORD'] : [`${me}_LOGIN`, ...(id === 'erm' ? [`${me}_ERM_USER`, `${me}_ERM_PASSWORD`] : [`${me}_PORTAL_PASSWORD`])];
+    out[id] = keys.filter((k) => !env(k));
+  }
+  return out;
+}
 const listFor = (user) => Object.keys(doors).filter((id) => has(user, id));
 
 // ---- One sign-in per login, kept until the portal ends it ----
@@ -92,4 +104,4 @@ async function withToken(user, id, fn) {
   }
 }
 
-module.exports = { register, has, listFor, withToken };
+module.exports = { register, has, listFor, missingFor, withToken };

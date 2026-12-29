@@ -43,6 +43,9 @@ const protect = async (req, res, next) => {
     }
     // A reset login or changed access ends the sign-ins from before.
     if (!decoded.session && ended(user, decoded.at || decoded.iat * 1000)) throw new Error('ended');
+    // A session made with a Master CRM password, by someone whose departments all take the login of
+    // their portal: it is not signed in to any of them, so it has to be made again.
+    if (!decoded.session && !require('../lib/portalLogin').needsOwnPassword(user)) throw new Error('ended');
     req.user = user;
     req.session = decoded;
   } catch (err) {

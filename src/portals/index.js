@@ -56,5 +56,6 @@ const connected = () => Object.keys(portals).filter(linked);
 
 // Those that open for this person without a sign-in of their own: a Managing Director's.
 const opensFor = (user) => direct.listFor(user);
+const missingFor = (user) => direct.missingFor(user);
 
-module.exports = { opensFor, mount, connected, signIn };
+module.exports = { opensFor, missingFor, mount, connected, signIn };

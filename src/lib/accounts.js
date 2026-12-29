@@ -26,7 +26,7 @@ const NAMED = [
 ];
 
 async function renameEverywhere(from, to) {
-  if (!from || from === to) return;
+  if (!from || from === to || (await User.findOne({ name: from }))) return; // someone else still has this name
   for (const [file, fields] of NAMED) {
     const Model = require(`../models/${file}`);
     for (const f of fields) await Model.updateMany({ [f]: from }, { [f]: to });

@@ -30,7 +30,7 @@ const ok = (n, c) => { if (c) { console.log('  ✓', n); pass++; } else { consol
   const url = `http://127.0.0.1:${server.address().port}`;
   for (const k of ['PROCUREMENT_API_URL', 'SALES_COORDINATOR_API_URL', 'SALES_MANAGER_API_URL', 'SALES_HEAD_API_URL', 'HRMS_API_URL', 'ERM_API_URL']) process.env[k] = url;
   const hash = await bcrypt.hash('x', 4);
-  const u = new User({ name: 'Asha', email: 'asha@x.com', password: 'x', access: ['procurement', 'sales', 'hrms'].map((module) => ({ module, role: { procurement: 'Purchase Manager', sales: 'Sales Manager', hrms: 'HR Admin' }[module] })) }); u.password = hash; u.isActive = true; users.push(u);
+  const u = new User({ name: 'Asha', email: 'asha@x.com', password: 'x', access: ['procurement', 'sales', 'hrms', 'design'].map((module) => ({ module, role: { procurement: 'Purchase Manager', sales: 'Sales Manager', hrms: 'HR Admin', design: 'Design Team' }[module] })) }); u.password = hash; u.isActive = true; users.push(u);
   const token = signToken(u);
   const post = (path, body) => request(app).post(`/api${path}`).set({ Authorization: `Bearer ${token}` }).send(body);
 

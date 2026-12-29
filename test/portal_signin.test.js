@@ -55,6 +55,10 @@ const ok = (n, c, x) => { if (c) { console.log('  ✓', n); pass++; } else { con
     const s = serve(id); await new Promise((r) => { s.listen(0, '127.0.0.1', r); }); servers.push(s);
     process.env[`${id.toUpperCase()}_API_URL`] = `http://127.0.0.1:${s.address().port}`;
   }
+  const old = new User({ name: 'Old Session', email: 'old@x.com', password: 'x', access: [{ module: 'procurement', role: 'Purchase Manager' }] }); users.push(old);
+  let was = await request(app).get('/api/auth/me').set({ Authorization: `Bearer ${require('../src/middleware/auth').signToken(old)}` });
+  ok('a session without a portal sign-in ends, rather than ask for a second login', was.status === 401);
+  users.pop();
   users.push(new User({ name: 'The MD', email: 'md@x.com', password: await bcrypt.hash('md-pw', 4), isSuperAdmin: true }));
 
   let r = await login('asha@x.com', 'design-pw');
