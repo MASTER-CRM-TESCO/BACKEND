@@ -100,6 +100,7 @@ email, username, Employee ID or portal login already belongs to another account,
 | PATCH | `/api/users/:id` | MD | details, department, role, access |
 | POST | `/api/users/:id/password` | MD | new Master CRM password (accounts that have one) |
 | POST | `/api/users/:id/check` | MD | reset a portal login, checked now or at the next login |
+| DELETE | `/api/users/:id` | MD | delete an account of Master CRM (not one's own, nor the last active MD) |
 | GET | `/api/users/people` | MD | who logged in without having been added |
 | GET, PUT | `/api/users/entry` | MD | `{ registeredOnly }`: may only added employees log in |
 | GET | `/api/users/log` | MD | audit log of accounts, roles and access |

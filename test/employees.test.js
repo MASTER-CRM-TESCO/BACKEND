@@ -41,13 +41,14 @@ const refused = (fn) => { try { fn(); return ''; } catch (e) { return `${e.statu
   ok('the same username in another portal is somebody else', (await employees.find([{ doors: ['design'], id: 'd5', email: 'thomas@x.com' }], 'asha')) === null);
 
   const as = (u) => ({ Authorization: `Bearer ${signToken(u)}` });
-  const sent = await Promise.all([['get', '/users'], ['get', '/users/log'], ['get', '/users/people'], ['put', '/users/entry'], ['post', '/users'], ['patch', `/users/${tom._id}`], ['post', `/users/${md._id}/password`], ['post', `/users/${tom._id}/check`]].map(([m, p]) => request(app)[m](`/api${p}`).set(as(tom)).send(m === 'get' ? undefined : { isSuperAdmin: true, newPassword: 'taken-over-1' })));
+  const sent = await Promise.all([['get', '/users'], ['get', '/users/log'], ['get', '/users/people'], ['put', '/users/entry'], ['post', '/users'], ['patch', `/users/${tom._id}`], ['post', `/users/${md._id}/password`], ['post', `/users/${tom._id}/check`], ['delete', `/users/${asha._id}`]].map(([m, p]) => request(app)[m](`/api${p}`).set(as(tom)).send(m === 'get' ? undefined : { isSuperAdmin: true, newPassword: 'taken-over-1' })));
   ok('only a Managing Director manages users', sent.every((r) => r.status === 403), sent.map((r) => r.status));
   let r = await request(app).post('/api/users').set(as(md)).send({ name: 'Asha B', employeeId: 't1', email: 'b@x.com', password: 'x'.repeat(8), access: asha.access });
   ok('an Employee ID is used once', r.status === 409 && /Asha/.test(r.body.message), r.body);
   ok('and the answer shows whose it is, without secrets', r.body.code === 'CONFLICT' && r.body.conflicts[0].other.employeeId === 'T1' && r.body.conflicts[0].fields[0].field === 'employeeId' && !/password|token/i.test(JSON.stringify(r.body)), r.body);
   r = await request(app).patch(`/api/users/${tom._id}`).set(as(md)).send({ employeeId: 'T1', email: 'tom@x.com', resolve: [{ id: String(asha._id), action: 'move', fields: ['email'] }] }); ok('an answer to another question does not count', r.status === 409 && tom.employeeId === 'T2', r.body);
   r = await request(app).patch(`/api/users/${md._id}`).set(as(md)).send({ isActive: false }); ok('nobody closes their own access', r.status === 400);
+  r = await request(app).delete(`/api/users/${md._id}`).set(as(md)); ok('nor deletes their own account', r.status === 400 && /own account/.test(r.body.message), r.body);
   const before = as(md); md.sessionsFrom = new Date(Date.now() + 5); ok('a reset ends earlier sessions', (await request(app).get('/api/auth/me').set(before)).status === 401);
 
   console.log(`\n${pass} passed, ${fail} failed`);

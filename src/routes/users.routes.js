@@ -261,4 +261,18 @@ router.post('/:id/check', handle(async (req, res) => {
   res.json({ success: true, user: view(user), ...(warning ? { warning } : {}) });
 }));
 
+// DELETE /api/users/:id  — removes the account from Master CRM for good. Its details stay in the
+// audit log; records the person worked on and their accounts in the original portals stay as they are.
+router.delete('/:id', handle(async (req, res) => {
+  await oneAtATime(async () => {
+    await assertStillMd(req);
+    const user = await load(req);
+    if (String(user._id) === String(req.user._id)) throw new HttpError(400, 'You cannot delete your own account.');
+    if (user.isSuperAdmin && user.isActive) await assertMdRemains({ _id: user._id });
+    const changes = Object.entries(shot(user)).filter(([, v]) => v).map(([field, from]) => ({ field, from, to: '' }));
+    await logged(req, { action: 'Employee deleted', user, changes }, () => User.deleteOne({ _id: user._id }));
+  });
+  res.json({ success: true });
+}));
+
 module.exports = router;
