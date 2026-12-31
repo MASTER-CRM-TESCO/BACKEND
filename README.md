@@ -55,7 +55,8 @@ Nobody is asked for a second login: a password that only the ERM takes, or a dep
 answer, is said on the main login page, and a session without a portal sign-in ends.
 Execution and the Sales Portal take 20 sign-ins in 15 minutes from this server, so they are asked last.
 
-A Managing Director signs in to Master CRM only. `src/lib/direct.js` signs this server in to each
+A Managing Director signs in to Master CRM, and to the ERM with their own ERM login; nothing else
+opens the ERM for them. For the other modules `src/lib/direct.js` signs this server in to each
 portal with the logins set in `MD_…` (see `.env.example`), for accounts that the database says are
 Managing Directors. Neither the logins nor the portals' tokens reach the browser. What an MD changes
 is written to `master_md_activity` under their own account.

@@ -11,7 +11,6 @@ const { check } = require('../../lib/validate');
 const { ymd, daysBetween } = require('../../lib/dates');
 const A = require('../../lib/attendance');
 const erm = require('../../lib/ermApi');
-const direct = require('../../lib/direct');
 
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
 const text = (v, max = 500) => String(v == null ? '' : v).trim().slice(0, max);
@@ -32,11 +31,10 @@ router.post('/login', passwordOnly, loginLimiter, handle(async (req, res) => {
   ok(res, { token, ...s });
 }));
 
-// Everything below speaks to the original ERM as the signed-in employee.
-// A Managing Director is signed in to their own ERM account by this server (lib/direct.js).
+// Everything below speaks to the original ERM as the employee who signed in to it. That goes for the
+// Managing Directors too: being signed in to Master CRM never opens the ERM for them.
 router.use((req, res, next) => {
-  const md = direct.has(req.user, 'erm'), as = (fn) => (md ? direct.withToken(req.user, 'erm', fn) : fn(req.get('X-ERM-Token')));
-  req.erm = (path, method, body, timeout) => as((token) => erm.call(token, path, { method, body, timeout }));
+  req.erm = (path, method, body, timeout) => erm.call(req.get('X-ERM-Token'), path, { method, body, timeout });
   next();
 });
 

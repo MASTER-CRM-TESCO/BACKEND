@@ -1,4 +1,5 @@
-// A Managing Director signs in to Master CRM once and opens every module from there. For the
+// A Managing Director signs in to Master CRM once and opens every module but the ERM from there. The
+// ERM keeps its own login, which each person types there themselves. For the
 // modules that work on an original portal, this server signs in to the portal itself, with a login
 // that was made there in the MD's name and is set on this server (see .env.example).
 //
@@ -17,7 +18,7 @@ const pair = (user, password, userKey, passwordKey) => (user && password ? { use
 // The login one MD has in a portal. It is in the MD's own name, because the portals record the
 // name of the account with everything it does. MD_1_LOGIN names the MD by the email of their
 // Master CRM account; their portal logins use that email and MD_1_PORTAL_PASSWORD, unless
-// MD_1_DESIGN_USER and so on say otherwise. ERM accounts exist already, so they are always named.
+// MD_1_DESIGN_USER and so on say otherwise.
 // HRMS lets in only its fixed HR addresses and keeps no account with a change, so all MDs use one.
 function loginOf(user, id) {
   if (!user || user.isSuperAdmin !== true || !doors[id] || !doors[id].configured()) return null;
@@ -26,7 +27,7 @@ function loginOf(user, id) {
     const me = `MD_${n}`, email = env(`${me}_LOGIN`), key = `${me}_${id.toUpperCase()}`;
     if (!email || email.toLowerCase() !== String(user.email || '').toLowerCase()) continue;
     return pair(env(`${key}_USER`), process.env[`${key}_PASSWORD`], `${key}_USER`, `${key}_PASSWORD`)
-      || (id === 'erm' ? null : pair(email, process.env[`${me}_PORTAL_PASSWORD`], `${me}_LOGIN`, `${me}_PORTAL_PASSWORD`));
+      || pair(email, process.env[`${me}_PORTAL_PASSWORD`], `${me}_LOGIN`, `${me}_PORTAL_PASSWORD`);
   }
   return null;
 }
@@ -38,7 +39,7 @@ function missingFor(user) {
   if (!user.isSuperAdmin || !me) return out;
   for (const id of Object.keys(doors)) {
     if (!doors[id].configured() || loginOf(user, id)) continue;
-    const keys = id === 'hrms' ? ['MD_HRMS_USER', 'MD_HRMS_PASSWORD'] : [`${me}_LOGIN`, ...(id === 'erm' ? [`${me}_ERM_USER`, `${me}_ERM_PASSWORD`] : [`${me}_PORTAL_PASSWORD`])];
+    const keys = id === 'hrms' ? ['MD_HRMS_USER', 'MD_HRMS_PASSWORD'] : [`${me}_LOGIN`, `${me}_PORTAL_PASSWORD`];
     out[id] = keys.filter((k) => !env(k));
   }
   return out;

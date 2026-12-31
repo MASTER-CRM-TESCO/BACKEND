@@ -76,6 +76,13 @@ const setMd = (o) => { for (const k of Object.keys(process.env)) if (/^MD_/.test
   const before = logins; r = await md.get('/design/session'); await md.get('/design/session');
   ok('a wrong password names the setting and is tried once', r.status === 503 && /MD_1_PORTAL_PASSWORD/.test(r.body.message) && logins === before + 1);
 
+  // The ERM keeps its own login, also for a Managing Director and whatever is set on the server.
+  process.env.ERM_API_URL = process.env.DESIGN_API_URL;
+  setMd({ MD_1_LOGIN: 'vimal@x.com', MD_1_PORTAL_PASSWORD: 'portal-pass', MD_1_ERM_USER: 'vimal@x.com', MD_1_ERM_PASSWORD: 'portal-pass' });
+  const asked = logins;
+  md = await as('vimal@x.com'); r = await md.get('/erm/session');
+  ok('the ERM asks a Managing Director for their own login', r.status === 403 && r.body.code === 'ERM_LOGIN' && logins === asked && !md.user.direct.includes('erm') && !('erm' in md.user.setup));
+
   console.log(`\n${pass} passed, ${fail} failed`);
   server.close(); process.exit(fail ? 1 : 0);
 })();
