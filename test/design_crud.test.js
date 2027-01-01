@@ -36,7 +36,7 @@ const ok = (n, c) => { if (c) { console.log('  \u2713', n); pass++; } else { con
   const P = (p, b) => request(app).post(p).set(A).send(b);
 
   const req = await P('/api/design/requests', { requestFrom: 'Sales Team', clientName: 'Acme', projectName: 'New Shed', projectType: 'PEB', designType: 'Structural', priority: 'High', status: 'New' });
-  ok('New design request persists (REQ- id)', req.status === 201 && /^REQ-2026-/.test(req.body.data.id));
+  ok('New design request persists (REQ- id)', req.status === 201 && /^REQ-\d{4}-/.test(req.body.data.id));
 
   const des = await P('/api/design/designers', { name: 'New Designer', role: 'Detailer', exp: '3' });
   ok('Add designer persists', des.status === 201 && des.body.data.name === 'New Designer');

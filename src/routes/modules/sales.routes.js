@@ -78,15 +78,17 @@ function keepOwner(body, prev, req) {
 }
 
 // ---- Leads ----
-async function syncPipeline(lead, statusChanged) {
+// `old` is the lead before the change; a new lead has none.
+async function syncPipeline(lead, statusChanged, old) {
   // A lead in Junk leaves the pipeline, as in the original portal.
   if (lead.status === 'JUNK') { await Pipeline.deleteOne({ leadId: lead.id }); return; }
+  // A lead enters the pipeline with its first project value; what is there already follows every change.
   const value = num(lead.projectValue);
-  if (value <= 0) return;
+  if (value <= 0 && (!old || Order.remote)) return;
   const manager = isUnassigned(lead.manager) ? '' : lead.manager;
-  const set = { customer: lead.name, company: lead.company, service: lead.services, value, manager, assignedTo: manager, followUp: lead.followUp, lastActivity: stamp() };
+  const set = { customer: lead.name, company: lead.company, service: lead.services, ...(value > 0 || num(old.projectValue) > 0 ? { value } : {}), manager, assignedTo: manager, followUp: lead.followUp, lastActivity: stamp() };
   if (statusChanged) set.stage = stageOf(lead.status);
-  if (await Pipeline.findOneAndUpdate({ leadId: lead.id }, set, { new: true })) return;
+  if (await Pipeline.findOneAndUpdate({ leadId: lead.id }, set, { new: true }) || value <= 0) return;
   try { await Pipeline.create({ id: `OP-${lead.id.replace(/^\D+/, '')}`, leadId: lead.id, ...set, stage: stageOf(lead.status), createdBy: lead.createdBy }); } catch (e) { if (e.code !== 11000) throw e; }
 }
 
@@ -135,13 +137,15 @@ crud(router, 'leads', Lead, {
         `${lead.name} (${lead.id})${isUnassigned(lead.manager) ? ' is waiting for a manager' : ` is assigned to ${lead.manager}`}.`, '/sales/lead-management');
     },
     async update(lead, old) {
-      await syncPipeline(lead, lead.status !== old.status);
+      await syncPipeline(lead, lead.status !== old.status, old);
       if (lead.manager !== old.manager && !isUnassigned(lead.manager)) {
         for (const M of [Appointment, Quotation, Payment, Order]) await M.updateMany({ leadId: lead.id }, { manager: lead.manager });
         tell(lead.manager, 'lead', 'Lead Assigned', `${lead.name} (${lead.id}) is assigned to ${lead.manager}.`, '/sales/lead-management');
       }
       if (lead.status !== old.status) tell(lead.manager, 'lead', 'Lead Status Updated', `${lead.name} (${lead.id}) is now ${lead.status}.`, '/sales/lead-management');
     },
+    // A deleted lead leaves the pipeline too, so its value is no longer counted.
+    remove: (lead) => (Order.remote ? null : Pipeline.findOneAndDelete({ leadId: lead.id })),
   },
 });
 
@@ -159,7 +163,7 @@ router.post('/leads/:id/follow-up', handle(async (req, res) => {
   const doc = await Lead.findOneAndUpdate({ _id: lead._id }, {
     followUp: none ? lead.followUp || '' : next, followUpDone: !!none, history: [...(lead.history || []), { timestamp: stamp(), message, remark, by: req.user.name }],
   }, { new: true });
-  await syncPipeline(doc);
+  await syncPipeline(doc, false, lead);
   res.json({ success: true, data: doc });
 }));
 
@@ -249,13 +253,29 @@ step('reschedule', (a, b, req) => {
   if (b.date < ymd()) throw new HttpError(400, 'The new date cannot be in the past.');
   checkTimes(b);
   const at = new Date().toISOString();
-  const entry = { oldDate: a.date, oldTime: [a.timeStart, a.timeEnd].filter(Boolean).join(' - '), newDate: b.date, newTime: `${b.timeStart} - ${b.timeEnd}`, reason: b.reason, by: req.user.name, at };
+  const entry = { oldDate: a.date, oldTime: [a.timeStart, a.timeEnd].filter(Boolean).join(' - '), newDate: b.date, newTime: `${b.timeStart} - ${b.timeEnd}`, reason: b.reason, by: req.user.name, at, ...(isManagerOnly(req.user) ? { asked: true } : {}) };
   return {
     set: { date: b.date, timeStart: b.timeStart, timeEnd: b.timeEnd, status: a.manager ? 'Assigned' : 'Waiting', rescheduledAt: at, rescheduleStatus: isManagerOnly(req.user) ? 'Pending' : '', rescheduledBy: req.user.name, rescheduleHistory: [...(a.rescheduleHistory || []), entry] },
     message: `${a.type} rescheduled from ${when(a)} to ${when(b)}. Reason: ${b.reason}`, title: `${a.type} Rescheduled`,
   };
 });
 
+// The answer is kept with every move the manager asked for since the last answer. Declined, the
+// meeting goes back to where it was before the first of them, unless it has started or someone
+// has set another date meanwhile.
+function answered(a, status) {
+  const moves = (a.rescheduleHistory || []).map((h) => ({ ...h })), last = moves.length - 1;
+  if (last < 0) return {};
+  let first = last;
+  while (first > 0 && moves[first - 1].asked && !moves[first - 1].answer) first--;
+  for (let i = first; i <= last; i++) moves[i].answer = status;
+  const set = { rescheduleHistory: moves }, untouched = a.date === moves[last].newDate && `${a.timeStart} - ${a.timeEnd}` === moves[last].newTime;
+  if (status === 'Declined' && untouched && ['Waiting', 'Assigned', 'Upcoming'].includes(a.status)) {
+    const [timeStart = '', timeEnd = ''] = String(moves[first].oldTime || '').split(' - ');
+    Object.assign(set, { date: moves[first].oldDate, timeStart, timeEnd });
+  }
+  return set;
+}
 // A manager's reschedule waits for the coordinator or head to accept or decline it.
 router.post('/appointments/:id/reschedule-decision', requireRole('sales', ...OFFICE), handle(async (req, res) => {
   const a = await Appointment.findOne(byId(req.params.id, '_id'));
@@ -263,9 +283,12 @@ router.post('/appointments/:id/reschedule-decision', requireRole('sales', ...OFF
   if (a.rescheduleStatus !== 'Pending') throw new HttpError(400, 'There is no reschedule request to answer.');
   const status = { accept: 'Accepted', decline: 'Declined' }[(req.body || {}).decision];
   if (!status) throw new HttpError(400, 'Choose accept or decline.');
-  const doc = await Appointment.findOneAndUpdate({ _id: a._id }, { rescheduleStatus: status }, { new: true });
-  await onLead(a.leadId, req, `Reschedule ${status.toLowerCase()} for "${a.title}" (${when(a)})`);
-  tell(a.manager, 'appointment', `Reschedule ${status}`, `${a.customer || a.title} on ${when(a)}: ${status.toLowerCase()} by ${req.user.name}.`, '/sales/appointments');
+  const set = { rescheduleStatus: status };
+  if (!Order.remote) Object.assign(set, answered(a, status));
+  const doc = await Appointment.findOneAndUpdate({ _id: a._id }, set, { new: true });
+  const back = set.date ? `. It stays on ${when(doc)}` : '';
+  await onLead(a.leadId, req, `Reschedule ${status.toLowerCase()} for "${a.title}" (${when(a)})${back}`);
+  tell(a.manager, 'appointment', `Reschedule ${status}`, `${a.customer || a.title} on ${when(a)}: ${status.toLowerCase()} by ${req.user.name}${back}.`, '/sales/appointments');
   res.json({ success: true, data: doc });
 }));
 

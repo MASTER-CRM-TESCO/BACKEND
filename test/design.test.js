@@ -47,7 +47,7 @@ const login = async (e) => (await request(app).post('/api/auth/login').send({ em
   ok('team member sees only own 2 requests', (await request(app).get('/api/design/requests').set(A(team))).body.data.length === 2);
 
   const created = await request(app).post('/api/design/requests').set(A(head)).send({ projectName: 'New Shed', designType: 'Structural' });
-  ok('create request → auto REQ id', created.status === 201 && /^REQ-2026-/.test(created.body.data.id));
+  ok('create request → auto REQ id', created.status === 201 && /^REQ-\d{4}-/.test(created.body.data.id));
 
   const rev = await request(app).post('/api/design/requests/REQ-2026-022/review').set(A(head)).send({ decision: 'Approved' });
   ok('review returns 404 for missing id (gated path works)', rev.status === 404);

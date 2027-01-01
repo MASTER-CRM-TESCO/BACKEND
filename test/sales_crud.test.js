@@ -58,6 +58,13 @@ const ORDER = { leadId: 'LD-1001', client: 'New Co', type: 'PEB', value: 900000,
   // ---- DELETE ----
   const made = await P('/api/sales/leads', { name: 'Temp Lead', phone: '9840033333' });
   const delRes = await request(app).delete(`/api/sales/leads/${made.body.data.id}`).set(A);
+  const worth = (await P('/api/sales/leads', { name: 'Worth Lead', phone: '9840044444', projectValue: '500000' })).body.data.id;
+  const inPipe = async () => (await request(app).get('/api/sales/pipeline').set(A)).body.data.find((p) => p.leadId === worth);
+  ok('A lead with a value is in the pipeline', (await inPipe())?.value === 500000);
+  await request(app).patch(`/api/sales/leads/${worth}`).set(A).send({ projectValue: '' });
+  ok('A cleared value is cleared in the pipeline', (await inPipe())?.value === 0);
+  await request(app).delete(`/api/sales/leads/${worth}`).set(A);
+  ok('A deleted lead leaves the pipeline', !(await inPipe()));
   ok('Delete lead returns success', delRes.status === 200 && delRes.body.success === true);
   ok('Deleted lead is gone from list', await request(app).get('/api/sales/leads').set(A).then(r => !r.body.data.some(l => l.id === made.body.data.id)));
 
