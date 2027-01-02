@@ -18,21 +18,39 @@ const INLINE = /^(application\/pdf|image\/(png|jpe?g|gif|webp|bmp)|text\/plain)$
 
 const ref = (f) => ({ id: String(f._id), name: f.filename, size: f.length, type: f.metadata.type });
 
-// Work files are open to everyone in the module they belong to. ERM and HRMS keep their files on
-// the original portals' servers; an older file stored here for them opens for its owner only.
-function canRead(user, f) {
+// The records of each module that hold files. An order, a handover, a design request and a material
+// request pass between departments, so the files on them open for all four; a file that is only on
+// a lead, a quotation, a vendor's order and the like stays in its own module.
+const HOLDS = {
+  passed: { sales_orders: ['attachments', 'designFiles'], exec_handovers: ['attachments'], exec_projects: ['handoverAttachments'], exec_material_requests: ['boq'], master_design_requests: ['attachments', 'approvedFiles'] },
+  design: { master_design_submittals: ['file'], master_design_documents: ['file'] },
+  execution: { exec_daily_reports: ['photos'] },
+  procurement: { procurement_orders: ['invoice', 'attachments'], procurement_forms: ['files'], procurement_challans: ['document'] },
+  sales: { sales_leads: ['attachments'], sales_quotations: ['file', 'attachments'] },
+};
+const holds = (group, id) => Promise.all(Object.entries(HOLDS[group]).map(([name, paths]) =>
+  mongoose.connection.db.collection(name).findOne({ $or: paths.map((p) => ({ [`${p}.id`]: id })) }, { projection: { _id: 1 } }))).then((r) => r.some(Boolean));
+
+// Work files are open to everyone in the module they belong to, and to the departments they were
+// passed on to. ERM and HRMS keep their files on the original portals' servers; an older file
+// stored here for them opens for its owner only.
+const WORK = ['sales', 'design', 'execution', 'procurement'];
+async function canRead(user, f) {
   const m = f.metadata || {};
   if (user.isSuperAdmin || String(m.uploadedBy) === String(user._id)) return true;
-  if (m.module === 'hrms' || m.module === 'erm') return false;
-  // Projects move between these modules, and so do their files.
-  return ['sales', 'design', 'execution', 'procurement'].some((id) => user.canAccess(id));
+  if (!WORK.includes(m.module)) return false;
+  const mine = WORK.filter((id) => user.canAccess(id));
+  if (!mine.length) return false;
+  if (mine.includes(m.module) || m.share) return true;
+  for (const group of ['passed', ...mine]) if (await holds(group, String(f._id))) return true;
+  return false;
 }
 
 async function load(req) {
   if (!mongoose.isValidObjectId(req.params.id)) throw new HttpError(404, 'File not found.');
   const [f] = await bucket().find({ _id: new mongoose.Types.ObjectId(req.params.id) }).toArray();
   if (!f) throw new HttpError(404, 'File not found.');
-  if (!canRead(req.user, f)) throw new HttpError(403, 'You do not have permission to open this file.');
+  if (!(await canRead(req.user, f))) throw new HttpError(403, 'You do not have permission to open this file.');
   return f;
 }
 

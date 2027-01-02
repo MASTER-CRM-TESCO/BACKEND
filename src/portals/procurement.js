@@ -274,11 +274,28 @@ const notifications = {
 // ---- Staff, for View Individual Accounts ----
 // The Procurement Portal has no list of its logins. They are managed in the Sales Head CRM, whose
 // server gives the list; it is asked as the person signed in to Sales, when there is one.
+// Without that server, the list holds the people Master CRM knows: those an MD added for Procurement
+// and those who have logged in with their Procurement login. The id is the one in the portal.
+async function known() {
+  const User = require('../models/User'), PortalPerson = require('../models/master/PortalPerson');
+  const [users, people] = await Promise.all([
+    User.find({ 'access.module': 'procurement', isSuperAdmin: { $ne: true } }),
+    PortalPerson.find({ 'links.procurement.id': { $exists: true } }).lean(),
+  ]);
+  const rows = users.map((u) => ({
+    _id: String((u.portal.find((p) => p.door === 'procurement' && p.id) || {}).id || u._id),
+    name: u.name, email: u.email || '', employeeId: u.employeeId || '', designation: u.designation || '', isActive: u.isActive,
+    role: u.rolesIn('procurement').includes('Accounts Manager') ? 'Accounts Manager' : u.rolesIn('procurement')[0],
+  }));
+  const has = (p) => rows.some((r) => r._id === String(p.links.procurement.id) || (r.email && r.email === String(p.email || '').toLowerCase()));
+  for (const p of people) if (!has(p)) rows.push({ _id: String(p.links.procurement.id), name: p.name || p.email, email: p.email || '', employeeId: '', designation: '', isActive: true, role: p.links.procurement.role });
+  return rows;
+}
 const staff = {
   head: isAdmin,
   async list(L) {
     const sales = portals.sales, server = 'SALES_HEAD_API_URL';
-    if (!sales || !sales.api.configured(server)) throw new HttpError(503, 'The logins of the Procurement Portal are kept in the Sales Head CRM, which is not connected to Master CRM yet.');
+    if (!sales || !sales.api.configured(server)) return known();
     const S = linked('sales') ? await linkFor(L.req, 'sales').catch(() => null) : null;
     const r = await sales.api.send('/purchase-managers', { base: server, token: S && S.session.server === server ? S.session.token : undefined });
     if (r.status === 401 || r.status === 403) throw new HttpError(403, 'The logins of the Procurement Portal are kept in the Sales Head CRM. Sign in to the Sales module as Sales Head first.');
